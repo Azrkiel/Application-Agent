@@ -7,6 +7,7 @@ import {
   isExperienceFieldFact,
   parseExperienceValue,
   readExperienceField,
+  searchExperiences,
   setExperienceField,
   type Experience,
   type ExperienceField,
@@ -79,13 +80,30 @@ export function ExperienceLibrary({
   update: (change: (draft: Memory) => void) => Promise<unknown>;
 }) {
   const [selectedId, setSelectedId] = useState("");
+  const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<ExperienceField>();
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const records =
     memory.experiences?.filter((record) => !record.deletedAt) ?? [];
+  const matches = query.trim()
+    ? new Set(
+        searchExperiences(
+          memory.ownerId,
+          records,
+          memory.facts,
+          new Date(),
+          { kind: "library" },
+          { text: query },
+        ).map(({ id }) => id),
+      )
+    : undefined;
+  const visibleRecords = matches
+    ? records.filter(({ id }) => matches.has(id))
+    : records;
   const selected =
-    records.find((record) => record.id === selectedId) ?? records[0];
+    visibleRecords.find((record) => record.id === selectedId) ??
+    visibleRecords[0];
 
   async function commit(change: (draft: Memory) => void, message: string) {
     if (busy) return false;
@@ -122,6 +140,7 @@ export function ExperienceLibrary({
         draft.experiences = [...(draft.experiences ?? []), record];
       }, "Experience created. Its details are unknown.")
     ) {
+      setQuery("");
       setSelectedId(record.id);
       setEditing(undefined);
     }
@@ -238,6 +257,22 @@ export function ExperienceLibrary({
         </label>
         <button disabled={busy}>Add experience</button>
       </form>
+      {records.length > 0 && (
+        <label>
+          Search experience details{" "}
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setEditing(undefined);
+            }}
+          />
+        </label>
+      )}
+      {records.length > 0 && !selected && (
+        <p>No matching experience details.</p>
+      )}
       {selected && (
         <>
           <label>
@@ -249,7 +284,8 @@ export function ExperienceLibrary({
                 setEditing(undefined);
               }}
             >
-              {records.map((record, index) => {
+              {visibleRecords.map((record) => {
+                const index = records.indexOf(record);
                 const title = readExperienceField(
                   record,
                   "title",

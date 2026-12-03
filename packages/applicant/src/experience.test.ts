@@ -6,6 +6,7 @@ import {
   experienceSchema,
   parseExperienceValue,
   readExperienceField,
+  searchExperiences,
   setExperienceField,
 } from "./experience";
 
@@ -230,4 +231,54 @@ describe("typed experience records", () => {
       ),
     ).toEqual({ status: "unknown" });
   });
+});
+
+it("searches only current typed experience evidence visible to the requesting owner and application", () => {
+  const application = crypto.randomUUID();
+  const scoped = {
+    ...organization,
+    scope: { kind: "application" as const, id: application },
+  };
+  const linked = setExperienceField(record, "organization", scoped, now);
+  const otherOwner = crypto.randomUUID();
+  const foreign = setExperienceField(
+    { ...record, ownerId: otherOwner, id: crypto.randomUUID() },
+    "organization",
+    { ...scoped, id: crypto.randomUUID(), ownerId: otherOwner },
+    now,
+  );
+  const search = (facts: Fact[], context: string, query = "materials lab") =>
+    searchExperiences(
+      ownerId,
+      [linked, foreign],
+      facts,
+      now,
+      { kind: "reuse", application: context },
+      { kind: "employment", text: query },
+    );
+
+  expect(search([scoped], application)).toEqual([
+    expect.objectContaining({
+      id: linked.id,
+      details: expect.arrayContaining([
+        {
+          field: "organization",
+          result: { status: "known", fact: scoped, value: scoped.value },
+        },
+      ]),
+    }),
+  ]);
+  expect(search([scoped], crypto.randomUUID())).toEqual([]);
+  expect(search([{ ...scoped, ownerId: otherOwner }], application)).toEqual([]);
+  expect(search([{ ...scoped, revision: 2 }], application)).toEqual([]);
+  expect(
+    search([{ ...scoped, validUntil: now.toISOString() }], application),
+  ).toEqual([]);
+  const opposing: Fact = {
+    ...scoped,
+    id: crypto.randomUUID(),
+    value: { kind: "text", value: "Different confirmed employer" },
+  };
+  expect(search([scoped, opposing], application)).toEqual([]);
+  expect(search([scoped], application, "project-only detail")).toEqual([]);
 });
