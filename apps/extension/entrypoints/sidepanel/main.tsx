@@ -659,8 +659,7 @@ function UnlockedPanel({
                     {experience?.kind === "resolved" &&
                       experience.sources.map((source) => (
                         <blockquote key={source.id}>
-                          {source.quote}
-                          <cite>{source.title}</cite>
+                          {source.quote} <cite>{source.title}</cite>
                         </blockquote>
                       ))}
                     <label>

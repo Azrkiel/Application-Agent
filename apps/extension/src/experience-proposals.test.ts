@@ -10,10 +10,10 @@ import type {
 } from "@application-agent/contracts";
 import type { Memory } from "@application-agent/memory";
 import { describe, expect, it } from "vitest";
-import type { Field } from "./core";
+import { resolve, type Field } from "./core";
 import { resolveExperienceProposal } from "./experience-proposals";
 import type { PageScan } from "./page-client";
-import { lookup } from "./vault";
+import { lookup, matchingFacts } from "./vault";
 
 const now = new Date("2026-12-03T12:00:00.000Z");
 const timestamp = now.toISOString();
@@ -171,11 +171,37 @@ describe("typed employment title proposals", () => {
       { documents: [{ ...source, kind: "essay" as const }] },
       { documents: [{ ...source, deletedAt: timestamp }] },
       { spans: [{ ...span, ownerId: crypto.randomUUID() }] },
-      { experiences: [] },
     ]) {
       expect(propose(patch)).toMatchObject({
         kind: "abstain",
         proposal: { value: "", evidence: [] },
+      });
+    }
+  });
+
+  it("preserves exact confirmed answers when there is no current typed title link", () => {
+    const direct: typeof fact = {
+      ...fact,
+      canonicalKey: "employment job title",
+      sourceSpanIds: [],
+    };
+    for (const experiences of [
+      [],
+      [record],
+      [{ ...linkedRecord, deletedAt: timestamp }],
+    ]) {
+      const directMemory = { ...memory, facts: [direct], experiences };
+      expect(resolveExperienceProposal(field, directMemory, page, now)).toEqual(
+        {
+          kind: "no-match",
+        },
+      );
+      expect(
+        resolve(field, matchingFacts(directMemory, page, field.label), ""),
+      ).toMatchObject({
+        status: "verified",
+        value: title,
+        evidence: [direct.id],
       });
     }
   });
@@ -209,7 +235,6 @@ describe("typed employment title proposals", () => {
     const foreignOwner = crypto.randomUUID();
     for (const patch of [
       { facts: [{ ...fact, ownerId: foreignOwner }] },
-      { experiences: [{ ...linkedRecord, ownerId: foreignOwner }] },
       { facts: [{ ...fact, validUntil: timestamp }] },
       { facts: [{ ...fact, sensitivity: "sensitive" as const }] },
       { facts: [{ ...fact, scope: { kind: "never" as const } }] },
@@ -219,6 +244,9 @@ describe("typed employment title proposals", () => {
         proposal: { value: "", evidence: [] },
       });
     }
+    expect(
+      propose({ experiences: [{ ...linkedRecord, ownerId: foreignOwner }] }),
+    ).toEqual({ kind: "no-match" });
   });
 
   it("does not use out-of-application disagreements to block the current scoped record", () => {

@@ -215,7 +215,13 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await expect(role.getByRole("blockquote")).toContainText(
       "synthetic-role.txt",
     );
-    await approveRole.check();
+    await expect(approveRole).toHaveAccessibleDescription(
+      "Employment job title",
+    );
+    await approveRole.focus();
+    await expect(approveRole).toBeFocused();
+    await panel.keyboard.press("Space");
+    await expect(approveRole).toBeChecked();
     await panel.getByText("Applicant memory", { exact: true }).click();
     const roleReuse = panel.locator("#facts > section").filter({
       hasText: "Workshop Technician",

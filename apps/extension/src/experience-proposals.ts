@@ -9,7 +9,7 @@ const fieldKey = "employment job title";
 const conflict =
   "Confirmed employment titles conflict. Review the linked details.";
 
-export function isExperienceProposalField(field: Field) {
+export function isEmploymentTitleField(field: Field) {
   return key(field.label) === fieldKey;
 }
 
@@ -70,7 +70,16 @@ export function resolveExperienceProposal(
   page: PageScan | null,
   now = new Date(),
 ): ExperienceProposal {
-  if (!isExperienceProposalField(field)) return { kind: "no-match" };
+  if (!isEmploymentTitleField(field)) return { kind: "no-match" };
+
+  const linked = (memory.experiences ?? []).filter(
+    (record) =>
+      record.ownerId === memory.ownerId &&
+      record.kind === "employment" &&
+      !record.deletedAt &&
+      record.fields.title,
+  );
+  if (linked.length === 0) return { kind: "no-match" };
 
   const baseline = resolve(field, [], "");
   if (baseline.status !== "unknown") {
@@ -86,20 +95,13 @@ export function resolveExperienceProposal(
 
   const context = lookup(page, field.label);
   const facts = eligibleFacts(memory, context, now);
-  const readings = (memory.experiences ?? [])
-    .filter(
-      (record) =>
-        record.ownerId === memory.ownerId &&
-        record.kind === "employment" &&
-        !record.deletedAt,
-    )
-    .map((record) => ({
-      record,
-      reading: readExperienceField(record, "title", facts, now, {
-        kind: "reuse",
-        ...context,
-      }),
-    }));
+  const readings = linked.map((record) => ({
+    record,
+    reading: readExperienceField(record, "title", facts, now, {
+      kind: "reuse",
+      ...context,
+    }),
+  }));
   if (readings.some(({ reading }) => reading.status === "conflict")) {
     return abstain(conflict);
   }
