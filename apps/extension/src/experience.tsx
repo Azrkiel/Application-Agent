@@ -242,7 +242,7 @@ export function ExperienceLibrary({
   }
 
   return (
-    <details>
+    <details id="experience-library">
       <summary>Experience library</summary>
       <form onSubmit={(event) => void add(event)}>
         <label>

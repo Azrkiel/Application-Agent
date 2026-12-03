@@ -35,6 +35,7 @@ import {
   observeVoice,
   STYLE_NOTES_LIMIT,
 } from "./voice-profile";
+import { isExperienceProposalField } from "./experience-proposals";
 import { WritingRevision } from "./writing-review";
 import writingSkill from "../../../skills/writing/SKILL.md?raw";
 
@@ -369,6 +370,7 @@ export function ApplicationMaterials({
       !field.sensitive &&
       !field.existingValuePresent &&
       !manual(field.label) &&
+      !isExperienceProposalField(field) &&
       field.type === "textarea",
   );
   const selected = fields.find((field) => field.id === fieldId);

@@ -9,6 +9,10 @@ const fieldKey = "employment job title";
 const conflict =
   "Confirmed employment titles conflict. Review the linked details.";
 
+export function isExperienceProposalField(field: Field) {
+  return key(field.label) === fieldKey;
+}
+
 type ExperienceProposal =
   | { kind: "no-match" }
   | { kind: "abstain"; proposal: Proposal }
@@ -66,7 +70,7 @@ export function resolveExperienceProposal(
   page: PageScan | null,
   now = new Date(),
 ): ExperienceProposal {
-  if (key(field.label) !== fieldKey) return { kind: "no-match" };
+  if (!isExperienceProposalField(field)) return { kind: "no-match" };
 
   const baseline = resolve(field, [], "");
   if (baseline.status !== "unknown") {
