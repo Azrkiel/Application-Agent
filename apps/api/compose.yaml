@@ -1,0 +1,18 @@
+services:
+  postgres:
+    image: postgres:17.10
+    environment:
+      POSTGRES_DB: application_agent
+      POSTGRES_USER: application_agent
+      POSTGRES_PASSWORD: local_dev_only
+    ports:
+      - "127.0.0.1:${APPLICATION_AGENT_POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "application_agent", "-d", "application_agent"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  postgres_data:

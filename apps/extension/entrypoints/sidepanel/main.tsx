@@ -1,0 +1,772 @@
+import { ExperienceLibrary } from "../../src/experience";
+import { ApplicationDetection } from "../../src/detection";
+import { ApplicantInterview } from "../../src/applicant";
+import { useEffect, useState, type FormEvent } from "react";
+import { createRoot } from "react-dom/client";
+import type { Fact } from "@application-agent/contracts";
+import {
+  MemoryConflict,
+  type Memory,
+  type MemorySession,
+} from "@application-agent/memory";
+import {
+  key,
+  manual,
+  resolve,
+  validateProfile,
+  type Field,
+  type Proposal,
+} from "../../src/core";
+import {
+  assertCurrentPage,
+  fillApproved,
+  scanPage,
+  scanHasChanges,
+  type PageScan,
+} from "../../src/page-client";
+import {
+  employerScope,
+  factRecord,
+  legacyRecords,
+  matchingFacts,
+  selectScope,
+  VaultGate,
+} from "../../src/vault";
+import {
+  CandidateSources,
+  ApplicationMaterials,
+  ResumeMaterials,
+  WrittenArtifacts,
+} from "../../src/materials";
+import "./panel.css";
+
+function ScopeControl({
+  page,
+  initial = "global",
+}: {
+  page: PageScan | null;
+  initial?: string;
+}) {
+  return (
+    <label>
+      Remember for
+      <select name="scope" defaultValue={initial}>
+        <option value="global">All applications</option>
+        <option value="employer" disabled={!page || !employerScope(page.url)}>
+          {page && employerScope(page.url)
+            ? "This employer only"
+            : "Employer unavailable"}
+        </option>
+        <option value="application" disabled={!page}>
+          This application only
+        </option>
+        <option value="question" disabled={!page}>
+          This question on this application
+        </option>
+        <option value="never">Save without reusing</option>
+      </select>
+    </label>
+  );
+}
+
+function SharingControl({ initial = false }: { initial?: boolean }) {
+  return (
+    <label>
+      <input name="sharingConsent" type="checkbox" defaultChecked={initial} />{" "}
+      Allow inclusion in reviewed ChatGPT prompts
+    </label>
+  );
+}
+
+function ExpiryControl({ date }: { date?: string }) {
+  return (
+    <label>
+      Expiry date (optional, UTC)
+      <input name="expiry" type="date" defaultValue={date?.slice(0, 10)} />
+    </label>
+  );
+}
+
+const scopeLabel = {
+  global: "All applications",
+  employer: "This employer only",
+  application: "This application only",
+  question: "This question on this application",
+  never: "Never reuse",
+};
+
+function printable(fact: Fact) {
+  return fact.value.kind === "date"
+    ? fact.value.value.date
+    : String(fact.value.value);
+}
+
+function FactEditor({
+  fact,
+  memory,
+  onEdit,
+  onDelete,
+}: {
+  fact: Fact;
+  memory: Memory;
+  onEdit: (fact: Fact, form: HTMLFormElement) => void;
+  onDelete: (fact: Fact) => void;
+}) {
+  const evidence = memory.spans.filter((span) =>
+    fact.sourceSpanIds.includes(span.id),
+  );
+  return (
+    <article>
+      <strong>{fact.canonicalKey}</strong>
+      <p>{printable(fact)}</p>
+      <small>
+        {fact.state} · {scopeLabel[fact.scope.kind]}
+        {fact.validUntil && ` · Expires ${fact.validUntil.slice(0, 10)} UTC`}
+      </small>
+      <small>
+        {fact.sensitivity} ·{" "}
+        {fact.sharingConsent ? "Sharing allowed with review" : "Local use"}
+      </small>
+      {evidence.map((span) => (
+        <blockquote key={span.id}>
+          {span.quote}
+          <small>
+            {
+              memory.documents.find((document) => document.id === span.sourceId)
+                ?.title
+            }{" "}
+            · offsets {span.start}–{span.end}
+          </small>
+        </blockquote>
+      ))}
+      {fact.state === "confirmed" &&
+        fact.value.kind === "text" &&
+        fact.sensitivity === "ordinary" &&
+        !manual(fact.canonicalKey) && (
+          <form
+            key={fact.revision}
+            onSubmit={(event) => {
+              event.preventDefault();
+              onEdit(fact, event.currentTarget);
+            }}
+          >
+            <label>
+              Correct answer
+              <textarea
+                name="answer"
+                defaultValue={fact.value.value}
+                required
+              />
+            </label>
+            <ExpiryControl date={fact.validUntil} />
+            <SharingControl initial={fact.sharingConsent} />
+            <button>Confirm correction</button>
+          </form>
+        )}
+      <button onClick={() => onDelete(fact)}>Delete fact</button>
+    </article>
+  );
+}
+
+function UnlockedPanel({
+  session,
+  lock,
+}: {
+  session: MemorySession;
+  lock: () => void;
+}) {
+  const [memory, setMemory] = useState(() => session.snapshot());
+  const [page, setPage] = useState<PageScan | null>(null);
+  const [approved, setApproved] = useState<Map<string, string>>(new Map());
+  const [drafts, setDrafts] = useState<
+    Map<string, { scanId: string; revision: number; proposal: Proposal }>
+  >(new Map());
+  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [status, setStatus] = useState("Open an application and click Scan.");
+  const [busy, setBusy] = useState(false);
+  const [legacy, setLegacy] = useState(false);
+  const [formChanged, setFormChanged] = useState(false);
+
+  useEffect(() => {
+    void chrome.storage.local
+      .get("profile")
+      .then(({ profile }) => setLegacy(profile !== undefined))
+      .catch((error: unknown) => setStatus(String(error)));
+  }, []);
+
+  useEffect(() => {
+    if (!page) return;
+    function invalidate() {
+      setPage(null);
+      setFormChanged(false);
+      setApproved(new Map());
+      setDrafts(new Map());
+      setSkipped(new Set());
+      setStatus("Application changed. Scan the current page.");
+    }
+    const activated: Parameters<
+      typeof chrome.tabs.onActivated.addListener
+    >[0] = ({ tabId }) => {
+      if (tabId !== page.tabId) invalidate();
+    };
+    const updated: Parameters<typeof chrome.tabs.onUpdated.addListener>[0] = (
+      tabId,
+      info,
+    ) => {
+      if (
+        tabId === page.tabId &&
+        (info.status === "loading" || (info.url && info.url !== page.url))
+      )
+        invalidate();
+    };
+    const removed: Parameters<typeof chrome.tabs.onRemoved.addListener>[0] = (
+      tabId,
+    ) => {
+      if (tabId === page.tabId) invalidate();
+    };
+    chrome.tabs.onActivated.addListener(activated);
+    chrome.tabs.onUpdated.addListener(updated);
+    chrome.tabs.onRemoved.addListener(removed);
+    return () => {
+      chrome.tabs.onActivated.removeListener(activated);
+      chrome.tabs.onUpdated.removeListener(updated);
+      chrome.tabs.onRemoved.removeListener(removed);
+    };
+  }, [page]);
+
+  useEffect(() => {
+    if (!page || busy || formChanged) return;
+    let closed = false;
+    let pending = false;
+    const timer = window.setInterval(() => {
+      if (pending) return;
+      pending = true;
+      void scanHasChanges(page)
+        .then((changed) => {
+          if (!closed && changed) setFormChanged(true);
+        })
+        .finally(() => {
+          pending = false;
+        });
+    }, 1200);
+    return () => {
+      closed = true;
+      window.clearInterval(timer);
+    };
+  }, [page, busy, formChanged]);
+
+  const proposals = (page?.fields ?? []).map((field) => {
+    const deterministic = resolve(
+      field,
+      matchingFacts(memory, page, field.label),
+      "",
+    );
+    const draft = drafts.get(field.id);
+    const validDraft =
+      deterministic.status === "unknown" &&
+      draft &&
+      draft.scanId === page?.scanId &&
+      draft.revision === memory.revision;
+    return { field, proposal: validDraft ? draft.proposal : deterministic };
+  });
+  const approvalKey = (proposal: Proposal) =>
+    JSON.stringify([
+      memory.revision,
+      proposal.status,
+      proposal.value,
+      proposal.evidence,
+    ]);
+  const isApproved = (proposal: Proposal) =>
+    approved.get(proposal.id) === approvalKey(proposal);
+  function reviewAnswer(proposal: Proposal, checked: boolean) {
+    setApproved((current) => {
+      const next = new Map(current);
+      if (checked) next.set(proposal.id, approvalKey(proposal));
+      else next.delete(proposal.id);
+      return next;
+    });
+  }
+
+  const unanswered = proposals.filter(
+    ({ field, proposal }) =>
+      proposal.status === "unknown" && !skipped.has(field.id),
+  );
+  const clarification =
+    unanswered.find(({ field }) => field.required) ?? unanswered[0];
+
+  function invalidateReview() {
+    setDrafts(new Map());
+    setApproved(new Map());
+  }
+
+  async function run<T>(action: () => Promise<T>) {
+    setBusy(true);
+    try {
+      return await action();
+    } catch (error) {
+      invalidateReview();
+      setStatus(error instanceof Error ? error.message : String(error));
+      if (error instanceof MemoryConflict) {
+        // Keep the actionable error visible and prevent further writes from
+        // this stale session until the user locks and unlocks it again.
+        setPage(null);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function update(change: (draft: Memory) => void) {
+    await session.update(change);
+    setMemory(session.snapshot());
+    invalidateReview();
+  }
+
+  function confirmAnswer(event: FormEvent<HTMLFormElement>, field?: Field) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    void run(async () => {
+      const question = field?.label ?? String(values.get("question"));
+      const answer = String(values.get("answer"));
+      const scope = selectScope(String(values.get("scope")), page, question);
+      if (page && (field || !["global", "never"].includes(scope.kind)))
+        await assertCurrentPage(page);
+      const expiry = dateFrom(values);
+      const next = factRecord(
+        memory,
+        question,
+        answer,
+        scope,
+        values.has("sharingConsent"),
+        expiry,
+      );
+      // Keep conflicting facts until the user explicitly chooses to replace
+      // them; confirming a candidate alone never resolves a scope conflict.
+      const same = (fact: Fact) =>
+        fact.state === "confirmed" &&
+        !fact.deletedAt &&
+        fact.canonicalKey === key(question) &&
+        JSON.stringify(fact.scope) === JSON.stringify(scope);
+      if (
+        memory.facts.some(same) &&
+        !confirm("Replace previously confirmed answers in this scope?")
+      )
+        return;
+      await update((draft) => {
+        draft.facts = draft.facts.map((fact) =>
+          same(fact) ? supersede(fact) : fact,
+        );
+        draft.facts.push(next);
+      });
+      form.reset();
+      if (field) toggle(setSkipped, field.id, true);
+      setStatus("Confirmed fact saved.");
+    });
+  }
+
+  function editFact(fact: Fact, form: HTMLFormElement) {
+    const values = new FormData(form);
+    void run(async () => {
+      const next = factRecord(
+        memory,
+        fact.canonicalKey,
+        String(values.get("answer")),
+        fact.scope,
+        values.has("sharingConsent"),
+        dateFrom(values),
+      );
+      next.supersedesId = fact.id;
+      await update((draft) => {
+        draft.facts = draft.facts.map((item) =>
+          item.id === fact.id ? supersede(item) : item,
+        );
+        draft.facts.push(next);
+      });
+      setStatus("Corrected fact saved.");
+    });
+  }
+
+  function deleteFact(fact: Fact) {
+    void run(async () => {
+      if (!confirm("Delete this fact from local memory?")) return;
+      await update((draft) => {
+        draft.facts = draft.facts.filter((item) => item.id !== fact.id);
+      });
+      setStatus("Fact deleted.");
+    });
+  }
+
+  function migrate(text?: string) {
+    void run(async () => {
+      const stored =
+        text === undefined
+          ? (await chrome.storage.local.get("profile")).profile
+          : JSON.parse(text);
+      const profile = validateProfile(stored);
+      if (
+        !confirm(
+          `Move ${profile.facts.length} facts and ${profile.documents.length} sources into encrypted memory?`,
+        )
+      )
+        return;
+      const records = await legacyRecords(memory, profile);
+      await update((draft) => {
+        const ids = new Set(
+          [...draft.facts, ...draft.documents, ...draft.spans].map(
+            ({ id }) => id,
+          ),
+        );
+        draft.facts.push(...records.facts.filter(({ id }) => !ids.has(id)));
+        draft.documents.push(
+          ...records.documents.filter(({ id }) => !ids.has(id)),
+        );
+      });
+      if (text === undefined) {
+        await chrome.storage.local.remove("profile");
+        setLegacy(false);
+      }
+      setStatus(
+        "Legacy profile migrated. Review overlapping facts before reusing them.",
+      );
+    });
+  }
+
+  function downloadBackup() {
+    void run(async () => {
+      const data = await session.exportEncrypted();
+      const url = URL.createObjectURL(
+        new Blob([data], { type: "application/json" }),
+      );
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "application-agent-encrypted-backup.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus("Encrypted backup exported.");
+    });
+  }
+
+  return (
+    <>
+      <header>
+        <h1>Application Agent</h1>
+      </header>
+      <main>
+        <p id="status" role="status">
+          {status}
+        </p>
+        <button onClick={lock}>Lock memory</button>
+        <fieldset disabled={busy} className="panel-controls">
+          <button
+            id="scan"
+            onClick={() =>
+              void run(async () => {
+                const scanned = await scanPage();
+                const sameDocument =
+                  page?.documentId === scanned.documentId &&
+                  page.tabId === scanned.tabId &&
+                  page.scope === scanned.scope;
+                if (sameDocument) {
+                  const ids = new Set(scanned.fields.map(({ id }) => id));
+                  setApproved(
+                    (current) =>
+                      new Map([...current].filter(([id]) => ids.has(id))),
+                  );
+                  setSkipped(
+                    (current) =>
+                      new Set([...current].filter((id) => ids.has(id))),
+                  );
+                  setDrafts(
+                    (current) =>
+                      new Map(
+                        [...current]
+                          .filter(([id]) => ids.has(id))
+                          .map(([id, draft]) => [
+                            id,
+                            { ...draft, scanId: scanned.scanId },
+                          ]),
+                      ),
+                  );
+                } else {
+                  invalidateReview();
+                  setSkipped(new Set());
+                }
+                setFormChanged(false);
+                setPage(scanned);
+                setStatus(`Scanned ${scanned.fields.length} supported fields.`);
+              })
+            }
+          >
+            Scan page
+          </button>
+          <button
+            id="fill"
+            disabled={
+              !page || !proposals.some(({ proposal }) => isApproved(proposal))
+            }
+            onClick={() =>
+              void run(async () => {
+                if (!page) return;
+                await session.assertCurrent(memory.revision);
+                const exact = proposals
+                  .filter(
+                    ({ proposal }) =>
+                      (proposal.status === "verified" ||
+                        proposal.status === "draft") &&
+                      isApproved(proposal),
+                  )
+                  .map(({ field, proposal }) => {
+                    const eligible = new Set(
+                      matchingFacts(memory, page, field.label).map(
+                        ({ id }) => id,
+                      ),
+                    );
+                    if (proposal.evidence.some((id) => !eligible.has(id))) {
+                      throw Error(
+                        "An approved answer no longer has current evidence. Review it again.",
+                      );
+                    }
+                    return proposal;
+                  });
+                setApproved(new Map());
+                const { count, firstFailure } = await fillApproved(
+                  page,
+                  exact,
+                  async () => {
+                    try {
+                      await session.assertCurrent(memory.revision);
+                      return true;
+                    } catch {
+                      return false;
+                    }
+                  },
+                );
+                setStatus(
+                  `Filled ${count} approved fields. ${firstFailure ? firstFailure + ". " : ""}Rescan and inspect the page before submitting yourself.`,
+                );
+              })
+            }
+          >
+            Fill approved
+          </button>
+          {page && formChanged && (
+            <p role="status">Application fields changed. Scan to refresh.</p>
+          )}
+          <section id="fields">
+            {proposals.map(({ field, proposal }) => (
+              <article key={field.id}>
+                <strong>
+                  {field.label}
+                  {field.required ? " *" : ""}
+                </strong>
+                <small>
+                  {proposal.status} — {proposal.reason}
+                </small>
+                {(proposal.status === "verified" ||
+                  proposal.status === "draft") && (
+                  <>
+                    <p>{proposal.value}</p>
+                    <small>
+                      Evidence:{" "}
+                      {proposal.evidence
+                        .map((id) =>
+                          memory.facts.find((fact) => fact.id === id),
+                        )
+                        .map(
+                          (fact) =>
+                            fact && fact.canonicalKey + " — " + printable(fact),
+                        )
+                        .join(", ")}
+                    </small>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={isApproved(proposal)}
+                        onChange={(event) =>
+                          reviewAnswer(proposal, event.target.checked)
+                        }
+                      />{" "}
+                      Approve this exact answer
+                    </label>
+                  </>
+                )}
+                {clarification?.field.id === field.id && (
+                  <form
+                    key={page?.scanId + field.id}
+                    onSubmit={(event) => confirmAnswer(event, field)}
+                  >
+                    <p>What is your answer to “{field.label}”?</p>
+                    <label>
+                      Confirmed answer
+                      <textarea name="answer" required />
+                    </label>
+                    <ScopeControl page={page} initial="application" />
+                    <ExpiryControl />
+                    <SharingControl />
+                    <button>Confirm and remember</button>
+                    <button
+                      type="button"
+                      onClick={() => toggle(setSkipped, field.id, true)}
+                    >
+                      Skip question
+                    </button>
+                  </form>
+                )}
+              </article>
+            ))}
+          </section>
+          <details>
+            <summary>Applicant memory</summary>
+            <p>Store confirmed facts only. Memory and backups are encrypted.</p>
+            <section id="facts">
+              {memory.facts
+                .filter(
+                  (fact) => !fact.deletedAt && fact.state !== "superseded",
+                )
+                .map((fact) => (
+                  <FactEditor
+                    key={fact.id}
+                    fact={fact}
+                    memory={memory}
+                    onEdit={editFact}
+                    onDelete={deleteFact}
+                  />
+                ))}
+            </section>
+            <form onSubmit={confirmAnswer}>
+              <label>
+                Question
+                <input id="question" name="question" required />
+              </label>
+              <label>
+                Answer
+                <textarea id="answer" name="answer" required />
+              </label>
+              <ScopeControl page={page} />
+              <ExpiryControl />
+              <SharingControl />
+              <button id="remember">Confirm and save fact</button>
+            </form>
+            <button id="export" onClick={downloadBackup}>
+              Export encrypted backup
+            </button>
+            {legacy && (
+              <button onClick={() => migrate()}>
+                Migrate legacy local memory
+              </button>
+            )}
+            <label>
+              Migrate legacy profile JSON
+              <input
+                type="file"
+                id="import"
+                accept=".json"
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (!file || file.size > 10_000_000) {
+                    setStatus("Select a legacy profile under 10 MB.");
+                    return;
+                  }
+                  void file
+                    .text()
+                    .then(migrate)
+                    .catch((error: unknown) => setStatus(String(error)));
+                }}
+              />
+            </label>
+            <button
+              id="clear"
+              onClick={() =>
+                void run(async () => {
+                  if (
+                    !confirm(
+                      "Delete this encrypted vault? Exported copies are unaffected.",
+                    )
+                  )
+                    return;
+                  await session.deleteVault();
+                  lock();
+                })
+              }
+            >
+              Delete vault
+            </button>
+          </details>
+          <ApplicationDetection />
+          <ExperienceLibrary memory={memory} update={update} />
+          <ApplicantInterview memory={memory} update={update} />
+          <CandidateSources memory={memory} update={update} />
+          <ApplicationMaterials
+            key={page?.scanId + ":" + memory.revision}
+            memory={memory}
+            update={update}
+            page={page}
+            assertCurrent={async () => {
+              await session.assertCurrent(memory.revision);
+              if (page) await assertCurrentPage(page);
+            }}
+            onDraft={(proposal) => {
+              if (!page) return;
+              setDrafts((current) =>
+                new Map(current).set(proposal.id, {
+                  proposal,
+                  scanId: page.scanId,
+                  revision: memory.revision,
+                }),
+              );
+              reviewAnswer(proposal, false);
+            }}
+          />
+          <WrittenArtifacts memory={memory} />
+          <ResumeMaterials
+            memory={memory}
+            page={page}
+            assertCurrent={async () => {
+              await session.assertCurrent(memory.revision);
+              if (page) await assertCurrentPage(page);
+            }}
+          />
+        </fieldset>
+      </main>
+    </>
+  );
+}
+
+function dateFrom(values: FormData) {
+  const date = values.get("expiry");
+  return typeof date === "string" && date
+    ? new Date(`${date}T00:00:00Z`).toISOString()
+    : undefined;
+}
+
+function supersede(fact: Fact): Fact {
+  return {
+    ...fact,
+    state: "superseded",
+    revision: fact.revision + 1,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function toggle(
+  update: (callback: (current: Set<string>) => Set<string>) => void,
+  id: string,
+  checked: boolean,
+) {
+  update((current) => {
+    const next = new Set(current);
+    if (checked) next.add(id);
+    else next.delete(id);
+    return next;
+  });
+}
+
+const root = document.getElementById("root");
+if (!root) throw Error("Could not load the side panel.");
+createRoot(root).render(
+  <VaultGate>
+    {(session, lock) => <UnlockedPanel session={session} lock={lock} />}
+  </VaultGate>,
+);

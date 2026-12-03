@@ -1,0 +1,17 @@
+{
+  "name": "@application-agent/resume",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "jszip": "3.10.1",
+    "pdf-lib": "1.17.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "pdfjs-dist": "6.2.108"
+  }
+}

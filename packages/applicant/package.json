@@ -1,0 +1,13 @@
+{
+  "name": "@application-agent/applicant",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@application-agent/contracts": "workspace:*",
+    "zod": "4.6.6"
+  }
+}

@@ -1,0 +1,152 @@
+{
+  "fact": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "schemaVersion": 1,
+    "createdAt": "2025-02-10T13:14:15.000Z",
+    "updatedAt": "2025-02-10T13:14:15.000Z",
+    "revision": 1,
+    "canonicalKey": "education.degree",
+    "value": {
+      "kind": "text",
+      "value": "B.S. Mathematics"
+    },
+    "state": "confirmed",
+    "scope": {
+      "kind": "global"
+    },
+    "sensitivity": "ordinary",
+    "sourceSpanIds": ["00000000-0000-4000-8000-000000000004"],
+    "confirmationId": "00000000-0000-4000-8000-000000000011",
+    "sharingConsent": false
+  },
+  "sourceDocument": {
+    "id": "00000000-0000-4000-8000-000000000003",
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "schemaVersion": 1,
+    "createdAt": "2025-02-10T13:14:15.000Z",
+    "updatedAt": "2025-02-10T13:14:15.000Z",
+    "revision": 1,
+    "kind": "resume",
+    "title": "Synthetic résumé",
+    "contentHash": "1919191919191919191919191919191919191919191919191919191919191919",
+    "parserVersion": "synthetic-v1",
+    "rawRef": "local-fixture",
+    "text": "B.S. Mathematics",
+    "importedAt": "2025-02-10T13:14:15.000Z",
+    "sharingConsent": false
+  },
+  "sourceSpan": {
+    "id": "00000000-0000-4000-8000-000000000004",
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "schemaVersion": 1,
+    "createdAt": "2025-02-10T13:14:15.000Z",
+    "updatedAt": "2025-02-10T13:14:15.000Z",
+    "revision": 1,
+    "sourceId": "00000000-0000-4000-8000-000000000003",
+    "sourceRevision": 1,
+    "page": 1,
+    "start": 0,
+    "end": 16,
+    "quote": "B.S. Mathematics"
+  },
+  "applicationSession": {
+    "id": "00000000-0000-4000-8000-000000000005",
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "schemaVersion": 1,
+    "createdAt": "2025-02-10T13:14:15.000Z",
+    "updatedAt": "2025-02-10T13:14:15.000Z",
+    "revision": 1,
+    "applicationId": "00000000-0000-4000-8000-000000000012",
+    "origin": "https://jobs.example.test",
+    "platform": "generic",
+    "tabId": 1,
+    "documentId": "document-1",
+    "state": "review"
+  },
+  "field": {
+    "id": "00000000-0000-4000-8000-000000000006",
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "schemaVersion": 1,
+    "createdAt": "2025-02-10T13:14:15.000Z",
+    "updatedAt": "2025-02-10T13:14:15.000Z",
+    "revision": 1,
+    "sessionId": "00000000-0000-4000-8000-000000000005",
+    "frameId": 0,
+    "documentId": "document-1",
+    "fieldId": "degree",
+    "label": "Degree",
+    "type": "text",
+    "options": [],
+    "constraints": {
+      "maxLength": 80
+    },
+    "existingValuePresent": false,
+    "fingerprint": "synthetic-degree-fingerprint",
+    "sensitivity": "ordinary",
+    "required": true
+  },
+  "proposal": {
+    "id": "00000000-0000-4000-8000-000000000007",
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "schemaVersion": 1,
+    "createdAt": "2025-02-10T13:14:15.000Z",
+    "updatedAt": "2025-02-10T13:14:15.000Z",
+    "revision": 1,
+    "sessionId": "00000000-0000-4000-8000-000000000005",
+    "fieldId": "degree",
+    "fieldRevision": 1,
+    "memoryRevision": 3,
+    "reason": "Confirmed education fact",
+    "status": "verified",
+    "value": "B.S. Mathematics",
+    "claimEvidence": [
+      {
+        "factId": "00000000-0000-4000-8000-000000000002",
+        "factRevision": 1,
+        "spanIds": ["00000000-0000-4000-8000-000000000004"],
+        "claim": "B.S. Mathematics"
+      }
+    ]
+  },
+  "clarification": {
+    "id": "00000000-0000-4000-8000-000000000008",
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "schemaVersion": 1,
+    "createdAt": "2025-02-10T13:14:15.000Z",
+    "updatedAt": "2025-02-10T13:14:15.000Z",
+    "revision": 1,
+    "sessionId": "00000000-0000-4000-8000-000000000005",
+    "canonicalKey": "education.graduationDate",
+    "question": "When did you graduate?",
+    "fieldIds": ["graduation-date"],
+    "blockingReason": "Graduation date is missing",
+    "state": "pending"
+  },
+  "providerJob": {
+    "id": "00000000-0000-4000-8000-000000000009",
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "schemaVersion": 1,
+    "createdAt": "2025-02-10T13:14:15.000Z",
+    "updatedAt": "2025-02-10T13:14:15.000Z",
+    "revision": 1,
+    "kind": "draft",
+    "requestedAt": "2025-02-10T13:14:15.000Z",
+    "deadlineAt": "2025-02-10T13:14:30.000Z",
+    "status": "failed",
+    "errorCode": "deadline_exceeded"
+  },
+  "approval": {
+    "id": "00000000-0000-4000-8000-000000000010",
+    "ownerId": "00000000-0000-4000-8000-000000000001",
+    "schemaVersion": 1,
+    "createdAt": "2025-02-10T13:14:15.000Z",
+    "updatedAt": "2025-02-10T13:14:15.000Z",
+    "revision": 1,
+    "proposalId": "00000000-0000-4000-8000-000000000007",
+    "proposalHash": "2424242424242424242424242424242424242424242424242424242424242424",
+    "fieldFingerprint": "synthetic-degree-fingerprint",
+    "sessionId": "00000000-0000-4000-8000-000000000005",
+    "approvedAt": "2025-02-10T13:14:15.000Z"
+  }
+}
