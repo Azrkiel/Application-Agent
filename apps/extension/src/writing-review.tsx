@@ -1,14 +1,23 @@
 import { useState } from "react";
-import type { DraftPacket, DraftResponse } from "@application-agent/agent-core";
+import {
+  wordCount,
+  type DraftPacket,
+  type DraftResponse,
+  type validateDraft,
+} from "@application-agent/agent-core";
 
 export function WritingRevision({
   packet,
   initial,
+  limits,
+  validatePreview,
   onReview,
   onEdit,
 }: {
   packet: DraftPacket;
   initial: DraftResponse["evidence"];
+  limits: NonNullable<Parameters<typeof validateDraft>[3]>;
+  validatePreview: (revision: DraftResponse) => void;
   onReview: (revision: DraftResponse) => void;
   onEdit: () => void;
 }) {
@@ -18,6 +27,25 @@ export function WritingRevision({
     const item = byId.get(id);
     return item ? [item] : [];
   });
+  const value = picked.map(({ quote }) => quote).join("\n\n");
+  const revision: DraftResponse = {
+    fieldId: packet.field.fieldId,
+    evidence: picked,
+    value,
+    question: null,
+  };
+  let issue: string | undefined;
+  if (picked.length) {
+    try {
+      validatePreview(revision);
+    } catch (error) {
+      issue =
+        (error instanceof Error && error.message) ||
+        "The revision could not be validated.";
+    }
+  } else {
+    issue = "Select at least one excerpt.";
+  }
   function move(index: number, delta: number) {
     onEdit();
     setSelected((before) => {
@@ -71,17 +99,20 @@ export function WritingRevision({
           </li>
         ))}
       </ol>
+      <h3>Revision preview</h3>
+      {value && <p className="revision-preview">{value}</p>}
+      <p role="status">
+        {wordCount(value)}
+        {limits.words === undefined ? "" : ` of ${limits.words}`} words ·{" "}
+        {value.length}
+        {limits.characters === undefined ? "" : ` of ${limits.characters}`}{" "}
+        characters
+        {issue && <>. {issue}</>}
+      </p>
       <button
         type="button"
-        disabled={!picked.length}
-        onClick={() =>
-          onReview({
-            fieldId: packet.field.fieldId,
-            evidence: picked,
-            value: picked.map(({ quote }) => quote).join("\n\n"),
-            question: null,
-          })
-        }
+        disabled={issue !== undefined}
+        onClick={() => onReview(revision)}
       >
         Validate revision and review exact text
       </button>

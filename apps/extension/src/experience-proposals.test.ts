@@ -11,123 +11,146 @@ import type {
 import type { Memory } from "@application-agent/memory";
 import { describe, expect, it } from "vitest";
 import { resolve, type Field } from "./core";
-import { resolveExperienceProposal } from "./experience-proposals";
+import {
+  isEmploymentExperienceField,
+  resolveExperienceProposal,
+} from "./experience-proposals";
 import type { PageScan } from "./page-client";
 import { lookup, matchingFacts } from "./vault";
 
 const now = new Date("2026-12-03T12:00:00.000Z");
 const timestamp = now.toISOString();
 const ownerId = crypto.randomUUID();
-const field: Field = {
-  id: "employment-title",
-  label: "Employment job title",
-  type: "text",
-  existingValuePresent: false,
-  sensitive: false,
-  required: false,
-  maxLength: null,
-  options: [],
-};
-const page: PageScan = {
-  tabId: 1,
-  documentId: "document",
-  scanId: "scan",
-  scope: `application:v1:${"1".repeat(64)}`,
-  url: "https://jobs.lever.co/synthetic-board/sample-job/apply",
-  fields: [field],
-};
-const application = lookup(page, field.label).application!;
-const title = "Grid Systems Analyst";
-const record = createExperience(
-  ownerId,
-  crypto.randomUUID(),
-  "employment",
-  now,
-);
-const source: SourceDocument = {
-  id: crypto.randomUUID(),
-  ownerId,
-  schemaVersion: 1,
-  revision: 3,
-  kind: "resume",
-  title: "Synthetic resume",
-  text: `${title}\n2023-2024`,
-  contentHash: "a".repeat(64),
-  parserVersion: "test",
-  rawRef: "fixture",
-  importedAt: timestamp,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-  sharingConsent: false,
-};
-const span: SourceSpan = {
-  id: crypto.randomUUID(),
-  ownerId,
-  schemaVersion: 1,
-  revision: 4,
-  sourceId: source.id,
-  sourceRevision: source.revision,
-  start: 0,
-  end: title.length,
-  quote: title,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-};
-const fact: Extract<Fact, { state: "confirmed" }> = {
-  id: crypto.randomUUID(),
-  ownerId,
-  schemaVersion: 1,
-  revision: 2,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-  canonicalKey: "job title",
-  state: "confirmed",
-  value: { kind: "text", value: title },
-  scope: { kind: "application", id: application },
-  sensitivity: "ordinary",
-  confirmationId: crypto.randomUUID(),
-  sourceSpanIds: [span.id],
-  sharingConsent: false,
-};
-const linkedRecord = setExperienceField(record, "title", fact, now);
-const memory: Memory = {
-  schemaVersion: 1,
-  ownerId,
-  revision: 3,
-  facts: [fact],
-  documents: [source],
-  spans: [span],
-  experiences: [linkedRecord],
-};
+const cases = [
+  {
+    detail: "title",
+    label: "Employment job title",
+    canonicalKey: "job title",
+    answer: "Grid Systems Analyst",
+    vagueLabel: "Job title",
+  },
+  {
+    detail: "organization",
+    label: "Employment organization",
+    canonicalKey: "prior employer",
+    answer: "Grid Research Cooperative",
+    vagueLabel: "Organization",
+  },
+] as const;
 
-function propose(patch: Partial<Memory> = {}, fieldPatch: Partial<Field> = {}) {
-  return resolveExperienceProposal(
-    { ...field, ...fieldPatch },
-    { ...memory, ...patch },
-    page,
+describe.each(cases)("typed employment $detail proposals", (testCase) => {
+  const { detail, label, canonicalKey, answer, vagueLabel } = testCase;
+  const field: Field = {
+    id: `employment-${detail}`,
+    label,
+    type: "text",
+    existingValuePresent: false,
+    sensitive: false,
+    required: false,
+    maxLength: null,
+    options: [],
+  };
+  const page: PageScan = {
+    tabId: 1,
+    documentId: "document",
+    scanId: "scan",
+    scope: `application:v1:${"1".repeat(64)}`,
+    url: "https://jobs.lever.co/synthetic-board/sample-job/apply",
+    fields: [field],
+  };
+  const application = lookup(page, field.label).application!;
+  const record = createExperience(
+    ownerId,
+    crypto.randomUUID(),
+    "employment",
     now,
   );
-}
-
-function withFact(next: typeof fact) {
-  return {
-    facts: [next],
-    experiences: [setExperienceField(record, "title", next, now)],
+  const source: SourceDocument = {
+    id: crypto.randomUUID(),
+    ownerId,
+    schemaVersion: 1,
+    revision: 3,
+    kind: "resume",
+    title: "Synthetic resume",
+    text: `${answer}\n2023-2024`,
+    contentHash: "a".repeat(64),
+    parserVersion: "test",
+    rawRef: "fixture",
+    importedAt: timestamp,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    sharingConsent: false,
   };
-}
+  const span: SourceSpan = {
+    id: crypto.randomUUID(),
+    ownerId,
+    schemaVersion: 1,
+    revision: 4,
+    sourceId: source.id,
+    sourceRevision: source.revision,
+    start: 0,
+    end: answer.length,
+    quote: answer,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+  };
+  const fact: Extract<Fact, { state: "confirmed" }> = {
+    id: crypto.randomUUID(),
+    ownerId,
+    schemaVersion: 1,
+    revision: 2,
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    canonicalKey,
+    state: "confirmed",
+    value: { kind: "text", value: answer },
+    scope: { kind: "application", id: application },
+    sensitivity: "ordinary",
+    confirmationId: crypto.randomUUID(),
+    sourceSpanIds: [span.id],
+    sharingConsent: false,
+  };
+  const linkedRecord = setExperienceField(record, detail, fact, now);
+  const memory: Memory = {
+    schemaVersion: 1,
+    ownerId,
+    revision: 3,
+    facts: [fact],
+    documents: [source],
+    spans: [span],
+    experiences: [linkedRecord],
+  };
 
-describe("typed employment title proposals", () => {
-  it("returns the exact title and its confirmed fact ID for normal review", () => {
+  function propose(
+    patch: Partial<Memory> = {},
+    fieldPatch: Partial<Field> = {},
+  ) {
+    return resolveExperienceProposal(
+      { ...field, ...fieldPatch },
+      { ...memory, ...patch },
+      page,
+      now,
+    );
+  }
+
+  function withFact(next: typeof fact) {
+    return {
+      facts: [next],
+      experiences: [setExperienceField(record, detail, next, now)],
+    };
+  }
+
+  it("returns the exact detail and its confirmed fact ID for normal review", () => {
     expect(propose()).toMatchObject({
       kind: "resolved",
       proposal: {
         id: field.id,
         status: "verified",
-        value: title,
+        value: answer,
         evidence: [fact.id],
       },
       evidenceKey: expect.any(String),
-      sources: [{ id: span.id, title: source.title, quote: title }],
+      sources: [{ id: span.id, title: source.title, quote: answer }],
     });
   });
 
@@ -154,20 +177,21 @@ describe("typed employment title proposals", () => {
   it("does not use unrelated, unverifiable, deleted or essay evidence", () => {
     const unrelated = {
       ...span,
-      start: title.length + 1,
+      start: answer.length + 1,
       end: source.text.length,
       quote: "2023-2024",
     };
-    const longerTitle = { ...source, text: `Senior ${title}\n2023-2024` };
+    const longerQuote = `Synthetic ${answer}`;
+    const longerDetail = { ...source, text: `${longerQuote}\n2023-2024` };
     const unsupported = {
       ...span,
-      end: title.length + 7,
-      quote: `Senior ${title}`,
+      end: longerQuote.length,
+      quote: longerQuote,
     };
     for (const patch of [
       { spans: [] },
       { spans: [unrelated] },
-      { documents: [longerTitle], spans: [unsupported] },
+      { documents: [longerDetail], spans: [unsupported] },
       { documents: [{ ...source, kind: "essay" as const }] },
       { documents: [{ ...source, deletedAt: timestamp }] },
       { spans: [{ ...span, ownerId: crypto.randomUUID() }] },
@@ -179,10 +203,11 @@ describe("typed employment title proposals", () => {
     }
   });
 
-  it("preserves exact confirmed answers when there is no current typed title link", () => {
+  it("preserves exact confirmed answers when there is no current typed link", () => {
     const direct: typeof fact = {
       ...fact,
-      canonicalKey: "employment job title",
+      id: crypto.randomUUID(),
+      canonicalKey: field.label,
       sourceSpanIds: [],
     };
     for (const experiences of [
@@ -200,22 +225,28 @@ describe("typed employment title proposals", () => {
         resolve(field, matchingFacts(directMemory, page, field.label), ""),
       ).toMatchObject({
         status: "verified",
-        value: title,
+        value: answer,
         evidence: [direct.id],
       });
     }
+    expect(
+      propose({ facts: [direct, { ...fact, revision: fact.revision + 1 }] }),
+    ).toMatchObject({
+      kind: "abstain",
+      proposal: { status: "unknown", value: "", evidence: [] },
+    });
   });
 
   it("accepts a directly confirmed typed detail without inventing a document citation", () => {
     const direct = {
       ...fact,
-      canonicalKey: experienceFactKey("title"),
+      canonicalKey: experienceFactKey(detail),
       entityId: record.id,
       sourceSpanIds: [],
     };
     expect(propose(withFact(direct))).toMatchObject({
       kind: "resolved",
-      proposal: { value: title, evidence: [fact.id] },
+      proposal: { value: answer, evidence: [fact.id] },
       sources: [],
     });
   });
@@ -254,7 +285,7 @@ describe("typed employment title proposals", () => {
       ...fact,
       id: crypto.randomUUID(),
       scope: { kind: "application", id: crypto.randomUUID() },
-      value: { kind: "text", value: "Outside title" },
+      value: { kind: "text", value: "Outside detail" },
       sourceSpanIds: [],
     };
     expect(propose({ facts: [fact, outside] })).toEqual(propose());
@@ -264,7 +295,7 @@ describe("typed employment title proposals", () => {
     const opposite: typeof fact = {
       ...fact,
       id: crypto.randomUUID(),
-      value: { kind: "text", value: "Another title" },
+      value: { kind: "text", value: "Another detail" },
       sourceSpanIds: [],
     };
     expect(propose({ facts: [fact, opposite] })).toMatchObject({
@@ -282,6 +313,10 @@ describe("typed employment title proposals", () => {
   });
 
   it("preserves manual and prefilled fields and ignores ambiguous labels", () => {
+    expect(isEmploymentExperienceField(field)).toBe(true);
+    expect(isEmploymentExperienceField({ ...field, label: vagueLabel })).toBe(
+      false,
+    );
     expect(propose({}, { sensitive: true })).toMatchObject({
       kind: "abstain",
       proposal: { status: "manual" },
@@ -290,19 +325,25 @@ describe("typed employment title proposals", () => {
       kind: "abstain",
       proposal: { status: "existing" },
     });
-    expect(propose({}, { label: "Job title" })).toEqual({ kind: "no-match" });
-    expect(
-      propose({}, { label: "Employment job title and work authorization" }),
-    ).toEqual({ kind: "no-match" });
+    expect(propose({}, { label: vagueLabel })).toEqual({ kind: "no-match" });
+    expect(propose({}, { label: label + " and work authorization" })).toEqual({
+      kind: "no-match",
+    });
   });
 
   it("respects exact option and character constraints and withholds incompatible controls", () => {
-    expect(propose({}, { maxLength: title.length - 1 })).toMatchObject({
+    expect(propose({}, { maxLength: answer.length - 1 })).toMatchObject({
       kind: "abstain",
     });
     expect(propose({}, { type: "number" })).toMatchObject({ kind: "abstain" });
-    const correct = { label: title, value: "grid-analysis" };
-    const lowercase = { label: title.toLowerCase(), value: "wrong" };
+    expect(
+      propose({}, { type: "textarea", maxLength: answer.length }),
+    ).toMatchObject({
+      kind: "resolved",
+      proposal: { value: answer },
+    });
+    const correct = { label: answer, value: "grid-analysis" };
+    const lowercase = { label: answer.toLowerCase(), value: "wrong" };
     expect(
       propose({}, { type: "select-one", options: [lowercase] }),
     ).toMatchObject({ kind: "abstain" });
