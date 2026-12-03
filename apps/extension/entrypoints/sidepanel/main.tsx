@@ -40,6 +40,7 @@ import {
   ResumeMaterials,
   WrittenArtifacts,
 } from "../../src/materials";
+import { FactReuseEditor } from "../../src/fact-reuse";
 import "./panel.css";
 
 function ScopeControl({
@@ -646,13 +647,26 @@ function UnlockedPanel({
                   (fact) => !fact.deletedAt && fact.state !== "superseded",
                 )
                 .map((fact) => (
-                  <FactEditor
-                    key={fact.id}
-                    fact={fact}
-                    memory={memory}
-                    onEdit={editFact}
-                    onDelete={deleteFact}
-                  />
+                  <section key={fact.id}>
+                    <FactEditor
+                      fact={fact}
+                      memory={memory}
+                      onEdit={editFact}
+                      onDelete={deleteFact}
+                    />
+                    <FactReuseEditor
+                      fact={fact}
+                      page={page}
+                      update={update}
+                      assertCurrent={async () => {
+                        if (!page || pageRef.current !== page)
+                          throw Error("Scan the current application first.");
+                        await assertCurrentPage(page);
+                        if (pageRef.current !== page)
+                          throw Error("Review the current application first.");
+                      }}
+                    />
+                  </section>
                 ))}
             </section>
             <form onSubmit={confirmAnswer}>
@@ -731,6 +745,19 @@ function UnlockedPanel({
                   "The application changed. Review the current page.",
                 );
               await assertCurrentPage(page);
+            }}
+            invalidateDraft={(fieldId) => {
+              if (!drafts.has(fieldId)) return;
+              setDrafts((current) => {
+                const next = new Map(current);
+                next.delete(fieldId);
+                return next;
+              });
+              setApproved((current) => {
+                const next = new Map(current);
+                next.delete(fieldId);
+                return next;
+              });
             }}
             onDraft={(proposal) => {
               if (!page || pageRef.current !== page) return;
