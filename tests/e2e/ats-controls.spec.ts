@@ -45,7 +45,11 @@ const cases = [
 test.skip(process.env.AA_TEST_PROTOTYPE === "1", "Requires encrypted memory.");
 
 for (const fixture of cases) {
-  test(`${fixture.platform} synthetic controls fill only the exact approved native answer`, async () => {
+  const checksSession = fixture.platform === "greenhouse";
+  const sessionDescription = checksSession
+    ? " in the current tab and document"
+    : "";
+  test(`${fixture.platform} synthetic controls fill only the exact approved native answer${sessionDescription}`, async () => {
     const copy = await mkdtemp(join(tmpdir(), "application-agent-ats-"));
     let context: BrowserContext | undefined;
     try {
@@ -74,28 +78,31 @@ for (const fixture of cases) {
       page.on("filechooser", () => filePickers++);
       const origin = "http://127.0.0.1:8765";
       const url = `${origin}/fixtures/ats/${fixture.platform}.html`;
+      await context.addInitScript((fixtureOrigin) => {
+        if (window.location.origin !== fixtureOrigin) return;
+        document.addEventListener("DOMContentLoaded", () => {
+          const form = document.querySelector("form");
+          if (!form) return;
+          const actions: string[] = [];
+          form.dataset.actions = "";
+          for (const event of ["input", "change", "click", "submit"]) {
+            form.addEventListener(event, (action) => {
+              if (action.type === "submit") action.preventDefault();
+              const target = action.target;
+              if (target instanceof HTMLElement) {
+                actions.push(`${action.type}:${target.id}`);
+                form.dataset.actions = actions.join(" ");
+              }
+            });
+          }
+          document.addEventListener("securitypolicyviolation", (event) => {
+            actions.push(event.violatedDirective);
+            form.dataset.actions = actions.join(" ");
+          });
+        });
+      }, origin);
       const response = await page.goto(url);
       expect(response?.status()).toBe(200);
-      await page.evaluate(() => {
-        const form = document.querySelector("form");
-        if (!form) throw Error("Missing synthetic form.");
-        const actions: string[] = [];
-        form.dataset.actions = "";
-        for (const event of ["input", "change", "click", "submit"]) {
-          form.addEventListener(event, (action) => {
-            if (action.type === "submit") action.preventDefault();
-            const target = action.target;
-            if (target instanceof HTMLElement) {
-              actions.push(`${action.type}:${target.id}`);
-              form.dataset.actions = actions.join(" ");
-            }
-          });
-        }
-        document.addEventListener("securitypolicyviolation", (event) => {
-          actions.push(event.violatedDirective);
-          form.dataset.actions = actions.join(" ");
-        });
-      });
       const manualState = () =>
         page.locator("[data-manual]").evaluateAll((controls) =>
           controls.map((control) => {
@@ -110,7 +117,8 @@ for (const fixture of cases) {
       expect(before).toHaveLength(2);
 
       // The harness opens the panel as an extension tab. Query only the
-      // locally served fixture and keep its actual tab ID bound throughout.
+      // locally served fixtures and use their actual tab IDs. Keep the first
+      // fixture reachable when the extension tab itself is active.
       const panel = await context.newPage();
       await panel.goto(
         `chrome-extension://${new URL(worker.url()).hostname}/sidepanel.html`,
@@ -122,10 +130,11 @@ for (const fixture of cases) {
           (tab) => tab.url === fixtureUrl,
         )?.id;
         if (tabId === undefined) throw Error("Missing synthetic fixture tab.");
-        chrome.tabs.query = (async () =>
-          (await query(fixtureQuery)).filter(
-            (tab) => tab.id === tabId,
-          )) as typeof query;
+        chrome.tabs.query = (async () => {
+          const tabs = await query(fixtureQuery);
+          const active = tabs.find((tab) => tab.active);
+          return active ? [active] : tabs.filter((tab) => tab.id === tabId);
+        }) as typeof query;
       }, url);
       for (const label of ["Passphrase", "Confirm passphrase"])
         await panel
@@ -140,6 +149,7 @@ for (const fixture of cases) {
         await panel.locator("#answer").fill(answer);
         await panel.locator("#remember").click();
       }
+      if (checksSession) await page.bringToFront();
       await panel.locator("#scan").click();
 
       const fields = panel.locator("#fields article");
@@ -171,6 +181,53 @@ for (const fixture of cases) {
       const form = page.locator("form");
       await expect(form).toHaveAttribute("data-actions", "");
       await approved.check();
+      if (checksSession) {
+        const status = panel.locator("#status");
+        const fill = panel.locator("#fill");
+
+        await page.reload();
+        await expect(page).toHaveURL(url);
+        await expect(status).toHaveText(
+          "Application changed. Scan the current page.",
+        );
+        await expect(approved).toHaveCount(0);
+        await expect(fill).toBeDisabled();
+        await expect(form).toHaveAttribute("data-actions", "");
+
+        await panel.locator("#scan").click();
+        await expect(approved).not.toBeChecked();
+        await expect(fill).toBeDisabled();
+        await approved.check();
+
+        const other = await context.newPage();
+        await other.goto(url);
+        await other.locator("#unapproved").evaluate((input) => {
+          if (!(input instanceof HTMLInputElement))
+            throw Error("Expected input.");
+          input.value = "Entered in the second tab";
+        });
+        await other.bringToFront();
+        await expect(status).toHaveText(
+          "Application changed. Scan the current page.",
+        );
+        await expect(approved).toHaveCount(0);
+        await expect(fill).toBeDisabled();
+        await expect(other.locator("form")).toHaveAttribute("data-actions", "");
+
+        await panel.locator("#scan").click();
+        await expect(row(fixture.unapproved[0])).toContainText("existing");
+        await expect(approved).not.toBeChecked();
+        await expect(fill).toBeDisabled();
+        await expect(other.locator("#approved")).toBeEmpty();
+        await expect(other.locator("form")).toHaveAttribute("data-actions", "");
+        await other.close();
+
+        await page.bringToFront();
+        await panel.locator("#scan").click();
+        await expect(approved).not.toBeChecked();
+        await expect(fill).toBeDisabled();
+        await approved.check();
+      }
       if (fixture.platform === "workday") {
         await form.evaluate((element) => {
           const question = document.createElement("label");
