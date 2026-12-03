@@ -37,7 +37,7 @@ class DraftField(DraftModel):
 class DraftEvidence(DraftModel):
     factId: UUID
     factRevision: Annotated[int, Field(ge=1, le=9_007_199_254_740_991)]
-    spanIds: Annotated[list[UUID], Field(min_length=1, max_length=6)]
+    spanIds: Annotated[list[UUID], Field(max_length=6)]
     quote: Annotated[str, Field(min_length=1, max_length=512)]
 
 

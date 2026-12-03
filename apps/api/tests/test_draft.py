@@ -106,6 +106,22 @@ def test_disabled_drafting_keeps_health_available():
         assert client.post("/v1/draft", headers=HEADERS, json=PACKET).status_code == 503
 
 
+def test_draft_accepts_manually_confirmed_evidence_without_document_spans():
+    manual_evidence = {**EVIDENCE, "spanIds": []}
+    packet = {**PACKET, "evidence": [manual_evidence]}
+    output = {**OUTPUT, "evidence": [manual_evidence]}
+
+    def provider(request):
+        assert json.loads(json.loads(request.content)["input"]) == packet
+        return completed_response(json.dumps(output))
+
+    with draft_client(draft_app(provider)) as client:
+        response = client.post("/v1/draft", headers=HEADERS, json=packet)
+
+    assert response.status_code == 200
+    assert json.loads(response.json()["output"]) == output
+
+
 @pytest.mark.parametrize(("override", "status"), [
     ({"Authorization": "Bearer wrong"}, 401),
     ({"Origin": "null"}, 403),
@@ -154,6 +170,7 @@ def test_preflight_allows_only_configured_extension_origin():
     {"field": {"fieldId": "degree", "label": "Degree", "rawProfile": "synthetic"}},
     {"evidence": [{**EVIDENCE, "quote": "x" * 513}]},
     {"evidence": [{**EVIDENCE, "factId": "synthetic-invalid-id"}]},
+    {"evidence": [{**EVIDENCE, "spanIds": EVIDENCE["spanIds"] * 7}]},
     {"writingSamples": ["one", "two", "three"]},
 ])
 def test_draft_limits_packet_and_redacts_validation_errors(changes):

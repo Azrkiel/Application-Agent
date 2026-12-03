@@ -1,0 +1,332 @@
+import { expect, test, chromium, type BrowserContext } from "@playwright/test";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const passphrase = "synthetic applicant passphrase";
+const fixture = "http://127.0.0.1:8765/demo-application.html";
+
+test("imports evidence, fills approved answers, exports a résumé, and reuses only global memory after restart", async () => {
+  test.skip(
+    process.env.AA_TEST_PROTOTYPE === "1",
+    "The historical prototype has no encrypted lifecycle.",
+  );
+  test.setTimeout(65000);
+  const root = await mkdtemp(join(tmpdir(), "application-agent-lifecycle-"));
+  const extension = join(root, "extension");
+  const profile = join(root, "browser");
+  await cp(resolve("apps/extension/.output/chrome-mv3"), extension, {
+    recursive: true,
+  });
+  const manifestPath = join(extension, "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  manifest.host_permissions = ["http://127.0.0.1/*"];
+  await writeFile(manifestPath, JSON.stringify(manifest));
+
+  let browser: BrowserContext | undefined;
+
+  async function open(application: string) {
+    browser = await chromium.launchPersistentContext(profile, {
+      channel: "chromium",
+      executablePath: process.env.AA_CHROMIUM_PATH || undefined,
+      args: [
+        "--disable-extensions-except=" + extension,
+        "--load-extension=" + extension,
+      ],
+    });
+    const worker =
+      browser.serviceWorkers()[0] ??
+      (await browser.waitForEvent("serviceworker"));
+    const page = await browser.newPage();
+    await page.goto(fixture + "?job=" + application);
+    await page.evaluate(() => {
+      const form = document.querySelector("form");
+      form?.addEventListener("submit", (event) => {
+        event.preventDefault();
+        document.body.dataset.submitted = "yes";
+      });
+    });
+    const panel = await browser.newPage();
+    await panel.goto(
+      "chrome-extension://" +
+        new URL(worker.url()).hostname +
+        "/sidepanel.html",
+    );
+    await panel.evaluate((url) => {
+      const query = chrome.tabs.query.bind(chrome.tabs);
+      chrome.tabs.query = (async () =>
+        (await query({ url: "http://127.0.0.1:8765/*" })).filter(
+          (tab) => tab.url === url,
+        )) as typeof query;
+    }, page.url());
+    return { panel, page };
+  }
+
+  try {
+    const { page, panel } = await open("first");
+    await panel.getByLabel("Passphrase", { exact: true }).fill(passphrase);
+    await panel
+      .getByLabel("Confirm passphrase", { exact: true })
+      .fill(passphrase);
+    await panel
+      .getByRole("button", { name: "Create encrypted memory" })
+      .click();
+
+    await panel
+      .getByText("Import résumé and writing samples", { exact: true })
+      .click();
+    await panel
+      .getByLabel("Document", { exact: true })
+      .setInputFiles("tests/fixtures/synthetic-jordan.pdf");
+    await panel.getByRole("button", { name: "Import document" }).click();
+    await expect(
+      panel.getByRole("blockquote").filter({ hasText: "Jordan Example" }),
+    ).toBeVisible();
+    await panel.getByLabel("What question does it answer?").fill("Full name");
+    await panel
+      .getByRole("button", { name: "Confirm for all applications" })
+      .click();
+    await expect(
+      panel.getByRole("blockquote").filter({ hasText: "Experience" }),
+    ).toBeVisible();
+    await panel.getByRole("button", { name: "Decline excerpt" }).click();
+    await expect(
+      panel
+        .getByRole("blockquote")
+        .filter({ hasText: "- I designed a CAD bracket." }),
+    ).toBeVisible();
+    await panel
+      .getByLabel("What question does it answer?")
+      .fill("CAD experience");
+    await panel
+      .locator("textarea[name=candidate]")
+      .fill("I designed a CAD bracket.");
+    await panel
+      .getByLabel("Permit this fact in reviewed model prompts.")
+      .check();
+    await panel
+      .getByRole("button", { name: "Confirm for all applications" })
+      .click();
+    await panel.getByLabel("Document type").selectOption("essay");
+    await panel
+      .getByLabel("Document", { exact: true })
+      .setInputFiles("tests/fixtures/synthetic-essay.txt");
+    await panel.getByLabel("I wrote this essay.").check();
+    await panel.getByRole("button", { name: "Import document" }).click();
+    await expect(panel.getByLabel("Extracted source text")).toHaveValue(
+      /The bracket still scraped/,
+    );
+
+    await panel
+      .getByText("Applicant interview and story bank", { exact: true })
+      .click();
+    const interviewForm = panel.locator("form").filter({
+      has: panel.getByRole("button", { name: "Confirm and save answer" }),
+    });
+    await interviewForm
+      .locator("textarea[name=answer]")
+      .fill("interview@example.test");
+    await interviewForm
+      .getByRole("button", { name: "Confirm and save answer" })
+      .click();
+    await expect(
+      panel.getByText("Answer confirmed and saved.", { exact: true }),
+    ).toBeVisible();
+
+    await panel.locator("#scan").click();
+    const fields = panel.locator("#fields");
+    await expect(fields).toContainText("Jordan Example");
+    const email = fields
+      .locator("article")
+      .filter({ hasText: "Email address" });
+    await email.locator("textarea[name=answer]").fill("jordan@example.test");
+    await email.getByRole("combobox").selectOption("global");
+    await email.getByRole("button", { name: /Confirm and/ }).click();
+    await expect(email).toContainText("jordan@example.test");
+
+    const phone = fields.locator("article").filter({ hasText: "Phone number" });
+    await phone.locator("textarea[name=answer]").fill("555-0101");
+    await phone.getByRole("combobox").selectOption("application");
+    await phone.getByRole("button", { name: /Confirm and/ }).click();
+    await expect(phone).toContainText("555-0101");
+
+    await panel.getByText("Draft a written response", { exact: true }).click();
+    await panel
+      .getByLabel("Writing question")
+      .selectOption({ label: "Experience with CAD (150 words or fewer)" });
+    await panel.getByLabel("This application allows assisted writing.").check();
+    await panel.getByRole("button", { name: "Draft locally" }).click();
+    await expect(
+      panel.getByRole("heading", { name: "Draft for review" }),
+    ).toBeVisible();
+    await panel.getByLabel("Draft method").selectOption("outbound");
+    await panel
+      .getByRole("button", { name: "Prepare outbound prompt" })
+      .click();
+    const prompt = await panel
+      .getByLabel("Review and copy to ChatGPT manually")
+      .inputValue();
+    const packet = JSON.parse(prompt.split("\n\nDATA\n\n").at(-1)!);
+    expect(packet.evidence).toHaveLength(1);
+    expect(prompt).not.toContain("jordan@example.test");
+    const pasted = panel.getByLabel("Paste structured response");
+    await pasted.fill(
+      JSON.stringify({
+        fieldId: packet.field.fieldId,
+        evidence: packet.evidence,
+        value: "I led 20 people on a CAD project.",
+        question: null,
+      }),
+    );
+    await panel
+      .getByRole("button", { name: "Validate pasted response" })
+      .click();
+    await expect(
+      panel.getByText("Draft contains unsupported text.", { exact: true }),
+    ).toBeVisible();
+    await pasted.fill(
+      JSON.stringify({
+        fieldId: packet.field.fieldId,
+        evidence: packet.evidence,
+        value: packet.evidence[0].quote,
+        question: null,
+      }),
+    );
+    await panel
+      .getByRole("button", { name: "Validate pasted response" })
+      .click();
+    await expect(
+      panel.getByRole("heading", { name: "Draft for review" }),
+    ).toBeVisible();
+
+    await panel
+      .getByRole("button", { name: "Review this answer for fill" })
+      .click();
+    const cad = fields
+      .locator("article")
+      .filter({ hasText: "Experience with CAD" });
+    await cad
+      .getByRole("checkbox", { name: /Approve this exact answer/ })
+      .check();
+    await email
+      .getByRole("checkbox", { name: /Approve this exact answer/ })
+      .check();
+    await panel.locator("#fill").click();
+    await expect(page.getByLabel("Email address")).toHaveValue(
+      "jordan@example.test",
+    );
+    await expect(
+      page.getByLabel("Experience with CAD (150 words or fewer)"),
+    ).toHaveValue("I designed a CAD bracket.");
+    await expect(page.getByLabel("Full name")).toBeEmpty();
+    await expect(page.getByLabel("Work authorization")).toHaveValue("");
+    await expect(page.locator("body")).not.toHaveAttribute(
+      "data-submitted",
+      "yes",
+    );
+
+    panel.once("dialog", (dialog) => void dialog.accept());
+    await panel
+      .getByRole("button", { name: "Approve and save response" })
+      .click();
+    await panel.getByText("Saved written responses", { exact: true }).click();
+    await expect(
+      panel.getByRole("button", { name: "Download response" }),
+    ).toBeVisible();
+    await panel
+      .getByText("Tailor and export a résumé", { exact: true })
+      .click();
+    await panel
+      .getByLabel("Original résumé")
+      .selectOption({ label: "synthetic-jordan.pdf" });
+    await panel
+      .getByLabel("Job posting", { exact: true })
+      .fill("Requirements\n- Experience designing CAD brackets");
+    await panel.getByRole("button", { name: "Build review pack" }).click();
+    await expect(panel.getByLabel("Review document")).toHaveValue(
+      /Interview Readiness Pack/,
+    );
+    await panel
+      .getByRole("button", { name: "Approve exact documents" })
+      .click();
+    for (const extension of ["PDF", "DOCX"]) {
+      const download = panel.waitForEvent("download");
+      await panel
+        .getByRole("button", { name: "Download résumé " + extension })
+        .click();
+      expect((await download).suggestedFilename()).toMatch(
+        new RegExp("\\." + extension.toLowerCase() + "$"),
+      );
+    }
+
+    await browser?.close();
+    const second = await open("second");
+    await second.panel
+      .getByLabel("Passphrase", { exact: true })
+      .fill(passphrase);
+    await second.panel.getByRole("button", { name: "Unlock memory" }).click();
+    await second.panel.locator("#scan").click();
+    await expect(second.panel.locator("#fields")).toContainText(
+      "jordan@example.test",
+    );
+    await expect(second.panel.locator("#fields")).not.toContainText("555-0101");
+    await expect(second.page.getByLabel("Email address")).toBeEmpty();
+
+    const secondEmail = second.panel
+      .locator("#fields article")
+      .filter({ hasText: "Email address" });
+    await secondEmail
+      .getByRole("checkbox", { name: /Approve this exact answer/ })
+      .check();
+    await second.panel.getByText("Applicant memory", { exact: true }).click();
+    const storedEmail = second.panel
+      .locator("#facts article")
+      .filter({ hasText: "jordan@example.test" });
+    await storedEmail
+      .locator("textarea[name=answer]")
+      .fill("corrected@example.test");
+    await storedEmail
+      .getByRole("button", { name: "Confirm correction" })
+      .click();
+    await expect(secondEmail).toContainText("corrected@example.test");
+    await expect(second.panel.locator("#fill")).toBeDisabled();
+
+    const encryptedDownload = second.panel.waitForEvent("download");
+    await second.panel
+      .getByRole("button", { name: "Export encrypted backup" })
+      .click();
+    const backup = await (await encryptedDownload).path();
+    expect(await readFile(backup, "utf8")).not.toContain(
+      "corrected@example.test",
+    );
+
+    second.panel.once("dialog", (dialog) => void dialog.accept());
+    await second.panel.getByRole("button", { name: "Delete vault" }).click();
+    await expect(
+      second.panel.getByRole("button", { name: "Create encrypted memory" }),
+    ).toBeVisible();
+    await second.panel
+      .getByText("Restore encrypted backup", { exact: true })
+      .click();
+    await second.panel
+      .getByLabel("Encrypted backup", { exact: true })
+      .setInputFiles(backup);
+    await second.panel.getByLabel("Backup passphrase").fill(passphrase);
+    await second.panel.getByRole("button", { name: "Preview backup" }).click();
+    await second.panel
+      .getByRole("button", { name: "Restore this vault" })
+      .click();
+    await second.panel.locator("#scan").click();
+    await expect(second.panel.locator("#fields")).toContainText(
+      "corrected@example.test",
+    );
+    await expect(second.panel.locator("#fields")).not.toContainText("555-0101");
+    await expect(second.page.locator("body")).not.toHaveAttribute(
+      "data-submitted",
+      "yes",
+    );
+  } finally {
+    await browser?.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
