@@ -401,3 +401,30 @@ test("an intervening edit retires the exact field even when its value is cleared
   expect(refreshed?.fields[1].id).toBe(name.id);
   await expect(page.getByLabel("Email")).toBeEmpty();
 });
+
+test("nested aria-labelledby names cannot hide protected fields", async ({
+  page,
+}) => {
+  const scan = await openFixture(
+    page,
+    `
+    <span id="document-name">Pass<strong>port</strong><select id="fixture-document" aria-labelledby="document-name">
+      <option value="">Choose</option><option value="fixture">Fixture</option>
+    </select></span>
+    <label>Work<strong> authorization</strong><select id="fixture-work">
+      <option value="">Choose</option><option value="fixture">Fixture</option>
+    </select></label>
+  `,
+  );
+  expect(scan.fields).toEqual([
+    expect.objectContaining({ label: "Passport", sensitive: true }),
+    expect.objectContaining({ label: "Work authorization", sensitive: true }),
+  ]);
+  for (const field of scan.fields) {
+    expect(await fill(page, scan.scanId, field.id, "fixture")).toMatchObject({
+      ok: false,
+    });
+  }
+  await expect(page.locator("#fixture-document")).toHaveValue("");
+  await expect(page.locator("#fixture-work")).toHaveValue("");
+});

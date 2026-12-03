@@ -97,18 +97,23 @@ function labelText(container: HTMLElement, control: Candidate): string {
     const style = getComputedStyle(node);
     if (style.display === "none" || style.visibility !== "visible") return "";
     return labelText(node, control);
-  }).join(" ");
+  }).join("");
+}
+
+function labelReferences(element: Candidate): HTMLElement[] {
+  const scope = treeScope(element);
+  return (element.getAttribute("aria-labelledby") ?? "")
+    .split(/\s+/)
+    .flatMap((id) => {
+      const target = id && scope?.getElementById(id);
+      return target ? [target] : [];
+    });
 }
 
 function label(element: Candidate) {
-  const scope = treeScope(element);
-  const references = (element.getAttribute("aria-labelledby") ?? "")
-    .split(/\s+/)
-    .map((id) => {
-      const target = id && scope?.getElementById(id);
-      return target ? labelText(target, element) : "";
-    })
-    .filter(Boolean);
+  const references = labelReferences(element).map((target) =>
+    labelText(target, element),
+  );
   const attached = isNative(element)
     ? Array.from(element.labels ?? [], (node) => labelText(node, element))
     : [];
@@ -125,6 +130,7 @@ function sensitive(element: Candidate, name: string) {
     : [];
   const description = [
     name,
+    ...labelReferences(element).map((node) => node.innerText),
     ...attached,
     element.getAttribute("name"),
     element.id,
