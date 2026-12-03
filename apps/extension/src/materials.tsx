@@ -336,6 +336,7 @@ export function CandidateSources({
 export function ApplicationMaterials({
   memory,
   page,
+  conflictingFieldIds,
   assertCurrent,
   onDraft,
   invalidateDraft,
@@ -343,6 +344,7 @@ export function ApplicationMaterials({
 }: {
   memory: Memory;
   page: PageScan | null;
+  conflictingFieldIds: ReadonlySet<string>;
   assertCurrent: () => Promise<unknown>;
   onDraft: (value: Proposal) => void;
   invalidateDraft?: (fieldId: string) => void;
@@ -367,6 +369,7 @@ export function ApplicationMaterials({
   const draftAttempt = useRef(0);
   const fields = (page?.fields ?? []).filter(
     (field) =>
+      !conflictingFieldIds.has(field.id) &&
       !field.sensitive &&
       !field.existingValuePresent &&
       !manual(field.label) &&

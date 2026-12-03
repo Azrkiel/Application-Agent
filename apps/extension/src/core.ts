@@ -32,6 +32,7 @@ export type Proposal = {
   reason: string;
   value: string;
   evidence: string[];
+  blockedByConflict?: true;
 };
 
 export const blankProfile = (): Profile => ({
@@ -96,10 +97,13 @@ export function resolve(field: Field, facts: Fact[], scope: string): Proposal {
   );
   if (!hits.length) return result("unknown", "I do not know the answer.");
   if (new Set(hits.map((fact) => fact.answer)).size !== 1) {
-    return result(
-      "unknown",
-      "Stored answers conflict. Please confirm the correct value.",
-    );
+    return {
+      ...result(
+        "unknown",
+        "Stored answers conflict. Please confirm the correct value.",
+      ),
+      blockedByConflict: true,
+    };
   }
 
   let value = hits[0].answer;

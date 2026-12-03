@@ -6,12 +6,7 @@ import { join, resolve } from "node:path";
 const passphrase = "synthetic applicant passphrase";
 const fixture = "http://127.0.0.1:8765/demo-application.html";
 
-test("imports evidence, fills approved answers, exports a résumé, and reuses only global memory after restart", async () => {
-  test.skip(
-    process.env.AA_TEST_PROTOTYPE === "1",
-    "The historical prototype has no encrypted lifecycle.",
-  );
-  test.setTimeout(65000);
+async function createLifecycleBrowser() {
   const root = await mkdtemp(join(tmpdir(), "application-agent-lifecycle-"));
   const extension = join(root, "extension");
   const profile = join(root, "browser");
@@ -78,6 +73,24 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     }, page.url());
     return { panel, page };
   }
+
+  return {
+    open,
+    close: async () => browser?.close(),
+    dispose: async () => {
+      await browser?.close();
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("imports evidence, fills approved answers, exports a résumé, and reuses only global memory after restart", async () => {
+  test.skip(
+    process.env.AA_TEST_PROTOTYPE === "1",
+    "The historical prototype has no encrypted lifecycle.",
+  );
+  test.setTimeout(65000);
+  const { open, close, dispose } = await createLifecycleBrowser();
 
   try {
     const { page, panel } = await open("first");
@@ -214,9 +227,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
         )
         .not.toBe(previous);
     }
-    await expect(
-      panel.getByText("There are no unanswered interview questions."),
-    ).toBeVisible();
+    await expect(panel.getByText("No questions are pending.")).toBeVisible();
 
     await page.evaluate(() => {
       const label = document.createElement("label");
@@ -556,7 +567,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       "yes",
     );
 
-    await browser?.close();
+    await close();
     const second = await open("second");
     await second.panel
       .getByLabel("Passphrase", { exact: true })
@@ -686,7 +697,202 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       2,
     );
   } finally {
-    await browser?.close();
-    await rm(root, { recursive: true, force: true });
+    await dispose();
+  }
+});
+
+test("resumes onboarding and corrects the same applicant record after restart", async () => {
+  test.skip(
+    process.env.AA_TEST_PROTOTYPE === "1",
+    "The historical prototype has no encrypted onboarding.",
+  );
+  const { open, close, dispose } = await createLifecycleBrowser();
+
+  try {
+    const { panel } = await open("onboarding");
+    await panel.getByLabel("Passphrase", { exact: true }).fill(passphrase);
+    await panel
+      .getByLabel("Confirm passphrase", { exact: true })
+      .fill(passphrase);
+    await panel
+      .getByRole("button", { name: "Create encrypted memory" })
+      .click();
+
+    await panel
+      .getByText("Import résumé and writing samples", { exact: true })
+      .click();
+    await panel.getByLabel("Document", { exact: true }).setInputFiles({
+      name: "synthetic-contact.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Jordan Example"),
+    });
+    await panel.getByRole("button", { name: "Import document" }).click();
+    await panel.getByLabel("What question does it answer?").fill("Full name");
+    await panel
+      .getByRole("button", { name: "Confirm for all applications" })
+      .click();
+
+    const interviewSummary = "Applicant interview and story bank";
+    const interview = (p: typeof panel) =>
+      p.locator("details").filter({
+        has: p.locator("summary").getByText(interviewSummary, { exact: true }),
+      });
+    await panel.getByText(interviewSummary, { exact: true }).click();
+    const first = interview(panel);
+    await first
+      .getByLabel("What email address do you use for applications?")
+      .fill("onboarding@example.test");
+    await first
+      .getByRole("button", { name: "Confirm and save answer" })
+      .click();
+    await expect(
+      first.getByLabel(/What education or qualification/),
+    ).toBeVisible();
+    await first.getByRole("button", { name: "Skip", exact: true }).click();
+    await expect(first.getByLabel(/What job title/)).toBeVisible();
+    await first.getByRole("button", { name: "Decline", exact: true }).click();
+    await first
+      .getByLabel(/What did you personally do on a project/)
+      .fill("Unconfirmed synthetic draft");
+    await first.getByRole("button", { name: "Pause interview" }).click();
+    await expect(
+      first.getByLabel(/What did you personally do on a project/),
+    ).toHaveCount(0);
+    await first.getByRole("button", { name: "Resume interview" }).click();
+    await expect(
+      first.getByLabel(/What did you personally do on a project/),
+    ).toBeEmpty();
+    await first.getByRole("button", { name: "Pause interview" }).click();
+
+    await close();
+    const second = await open("review");
+    const review = second.panel;
+    await review.getByLabel("Passphrase", { exact: true }).fill(passphrase);
+    await review.getByRole("button", { name: "Unlock memory" }).click();
+    await review.getByText(interviewSummary, { exact: true }).click();
+    const resumed = interview(review);
+    await resumed.getByText("Onboarding progress", { exact: true }).click();
+    await expect(
+      resumed.getByText("Contact name · Confirmed", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      resumed.getByText("Contact email · Confirmed", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      resumed.getByText("Education · Skipped", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      resumed.getByText("Employment · Declined", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      resumed.getByText("Projects · Needs an answer", { exact: true }),
+    ).toBeVisible();
+    await expect(resumed.locator('textarea[name="answer"]')).toHaveCount(1);
+    await expect(
+      resumed.getByLabel(/What did you personally do on a project/),
+    ).toBeEmpty();
+
+    await review.getByRole("button", { name: "Scan page" }).click();
+    const name = review
+      .locator("#fields article")
+      .filter({ hasText: "Full name" });
+    const email = review
+      .locator("#fields article")
+      .filter({ hasText: "Email address" });
+    const approveName = name.getByRole("checkbox", {
+      name: "Approve this exact answer",
+    });
+    await expect(name).toContainText("Jordan Example");
+    await expect(email).not.toContainText("onboarding@example.test");
+    await approveName.check();
+
+    await review.getByText("Applicant memory", { exact: true }).click();
+    const savedFact = (answer: string) =>
+      review
+        .locator("#facts article")
+        .filter({ has: review.getByText(answer, { exact: true }) });
+    const original = savedFact("Jordan Example");
+    const originalExcerpt = await original.locator("blockquote").innerText();
+
+    await review.locator("#question").fill("Full name");
+    await review.locator("#answer").fill("Conflict Example");
+    const remember = review
+      .locator("form")
+      .filter({ has: review.locator("#remember") });
+    await remember.getByLabel("Remember for").selectOption("application");
+    await remember
+      .getByRole("button", { name: "Confirm and save fact" })
+      .click();
+    await expect(name).toContainText("Stored answers conflict");
+    await expect(approveName).toHaveCount(0);
+    await expect(review.locator("#fill")).toBeDisabled();
+    await expect(second.page.getByLabel("Full name")).toBeEmpty();
+
+    const conflict = savedFact("Conflict Example");
+    await expect(conflict).toContainText("This application only");
+    review.once("dialog", (dialog) => void dialog.accept());
+    await conflict.getByRole("button", { name: "Delete fact" }).click();
+    await expect(conflict).toHaveCount(0);
+    await expect(approveName).not.toBeChecked();
+    await approveName.check();
+
+    await original.getByLabel("Correct answer").fill("Jordan Sample");
+    await original.getByRole("button", { name: "Confirm correction" }).click();
+    const corrected = savedFact("Jordan Sample");
+    await expect(corrected).toContainText("All applications");
+    await expect(corrected).toContainText("Confirmed by the applicant");
+    await expect(corrected.locator(":scope > blockquote")).toHaveCount(0);
+    await corrected.getByText("Previous values and sources").click();
+    await expect(corrected.locator("blockquote")).toHaveText(originalExcerpt, {
+      useInnerText: true,
+    });
+    await expect(name).toContainText("Jordan Sample");
+    await expect(approveName).not.toBeChecked();
+    await expect(review.locator("#fill")).toBeDisabled();
+
+    const interviewEmail = savedFact("onboarding@example.test");
+    await interviewEmail
+      .getByLabel("Correct answer")
+      .fill("corrected-onboarding@example.test");
+    await interviewEmail
+      .getByRole("button", { name: "Confirm correction" })
+      .click();
+    await expect(savedFact("corrected-onboarding@example.test")).toContainText(
+      "This interview question only",
+    );
+    await expect(
+      resumed.getByText("Contact email · Confirmed", { exact: true }),
+    ).toBeVisible();
+    await expect(email).not.toContainText("corrected-onboarding@example.test");
+
+    await approveName.check();
+    await review.getByRole("button", { name: "Fill approved" }).click();
+    await expect(second.page.getByLabel("Full name")).toHaveValue(
+      "Jordan Sample",
+    );
+    await expect(second.page.getByLabel("Email address")).toBeEmpty();
+    await second.page.reload();
+    await review.getByRole("button", { name: "Scan page" }).click();
+    await expect(approveName).not.toBeChecked();
+
+    review.once("dialog", (dialog) => void dialog.dismiss());
+    await corrected.getByRole("button", { name: "Delete fact" }).click();
+    await expect(corrected).toBeVisible();
+    review.once("dialog", (dialog) => void dialog.accept());
+    await corrected.getByRole("button", { name: "Delete fact" }).click();
+    await expect(corrected).toHaveCount(0);
+    await expect(
+      resumed.getByText("Contact name · Needs an answer", { exact: true }),
+    ).toBeVisible();
+    await expect(name).toContainText("I do not know the answer.");
+    await expect(name).not.toContainText("Jordan Example");
+    await expect(second.page.getByLabel("Full name")).toBeEmpty();
+    await expect(second.page.getByLabel("Email address")).toBeEmpty();
+    await expect(second.page.locator("body")).not.toHaveAttribute(
+      "data-submitted",
+      "yes",
+    );
+  } finally {
+    await dispose();
   }
 });

@@ -50,8 +50,8 @@ describe("prototype profile and deterministic resolver", () => {
         field("Email"),
         [fact, { ...fact, answer: "another@example.test" }],
         "test",
-      ).status,
-    ).toBe("unknown");
+      ),
+    ).toMatchObject({ status: "unknown", blockedByConflict: true });
     expect(
       resolve(field("Email"), [{ ...fact, scope: "other" }], "test").status,
     ).toBe("unknown");

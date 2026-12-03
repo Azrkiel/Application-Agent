@@ -121,6 +121,25 @@ function printable(fact: Fact) {
     : String(fact.value.value);
 }
 
+function FactEvidence({ fact, memory }: { fact: Fact; memory: Memory }) {
+  return memory.spans
+    .filter((span) => fact.sourceSpanIds.includes(span.id))
+    .map((span) => (
+      <blockquote key={span.id}>
+        {span.quote}
+        <small>
+          {memory.documents.find(({ id }) => id === span.sourceId)?.title}
+          {" · Source revision "}
+          {span.sourceRevision}
+          {span.page && ` · Page ${span.page}`}
+          {span.paragraph && ` · Paragraph ${span.paragraph}`}
+          {" · Offsets "}
+          {span.start}–{span.end}
+        </small>
+      </blockquote>
+    ));
+}
+
 function FactEditor({
   fact,
   memory,
@@ -132,35 +151,53 @@ function FactEditor({
   onEdit: (fact: Fact, form: HTMLFormElement) => void;
   onDelete: (fact: Fact) => void;
 }) {
-  const evidence = memory.spans.filter((span) =>
-    fact.sourceSpanIds.includes(span.id),
-  );
+  const history: Fact[] = [];
+  const visited = new Set([fact.id]);
+  let previousId = fact.supersedesId;
+  while (previousId && !visited.has(previousId)) {
+    const previous = memory.facts.find(
+      ({ id, state }) => id === previousId && state === "superseded",
+    );
+    if (!previous || previous.deletedAt) break;
+    history.push(previous);
+    visited.add(previous.id);
+    previousId = previous.supersedesId;
+  }
   return (
     <article>
       <strong>{fact.canonicalKey}</strong>
       <p>{printable(fact)}</p>
       <small>
-        {fact.state} · {scopeLabel[fact.scope.kind]}
+        {fact.state} ·{" "}
+        {fact.scope.kind === "question" &&
+        !fact.scope.id.startsWith("application:")
+          ? "This interview question only"
+          : scopeLabel[fact.scope.kind]}
+        {" · Recorded "}
+        {(fact.observedAt ?? fact.createdAt).slice(0, 10)} UTC
         {fact.validUntil && ` · Expires ${fact.validUntil.slice(0, 10)} UTC`}
       </small>
       <small>
         {fact.sensitivity} ·{" "}
         {fact.sharingConsent ? "Sharing allowed with review" : "Local use"}
       </small>
-      {evidence.map((span) => (
-        <blockquote key={span.id}>
-          {span.quote}
-          <small>
-            {
-              memory.documents.find((document) => document.id === span.sourceId)
-                ?.title
-            }{" "}
-            · offsets {span.start}–{span.end}
-          </small>
-        </blockquote>
-      ))}
+      <FactEvidence fact={fact} memory={memory} />
+      {fact.state === "confirmed" && !fact.sourceSpanIds.length && (
+        <small>Confirmed by the applicant</small>
+      )}
+      {history.length > 0 && (
+        <details>
+          <summary>Previous values and sources</summary>
+          {history.map((previous) => (
+            <section key={previous.id}>
+              <p>{printable(previous)}</p>
+              <small>Superseded · {previous.updatedAt.slice(0, 10)} UTC</small>
+              <FactEvidence fact={previous} memory={memory} />
+            </section>
+          ))}
+        </details>
+      )}
       {fact.state === "confirmed" &&
-        fact.value.kind === "text" &&
         fact.sensitivity === "ordinary" &&
         !manual(fact.canonicalKey) && (
           <form
@@ -172,11 +209,26 @@ function FactEditor({
           >
             <label>
               Correct answer
-              <textarea
-                name="answer"
-                defaultValue={fact.value.value}
-                required
-              />
+              {fact.value.kind === "boolean" ? (
+                <select name="answer" defaultValue={printable(fact)}>
+                  <option value="true">Yes</option>
+                  <option value="false">No</option>
+                </select>
+              ) : fact.value.kind === "text" ? (
+                <textarea
+                  name="answer"
+                  defaultValue={printable(fact)}
+                  required
+                />
+              ) : (
+                <input
+                  name="answer"
+                  type={fact.value.kind === "number" ? "number" : "text"}
+                  step={fact.value.kind === "number" ? "any" : undefined}
+                  defaultValue={printable(fact)}
+                  required
+                />
+              )}
             </label>
             <ExpiryControl date={fact.validUntil} />
             <SharingControl initial={fact.sharingConsent} />
@@ -301,6 +353,7 @@ function UnlockedPanel({
     const draft = drafts.get(field.id);
     const validDraft =
       deterministic.status === "unknown" &&
+      !deterministic.blockedByConflict &&
       draft &&
       draft.scanId === page?.scanId &&
       draft.revision === memory.revision;
@@ -476,20 +529,41 @@ function UnlockedPanel({
   function editFact(fact: Fact, form: HTMLFormElement) {
     const values = new FormData(form);
     void run(async () => {
-      const next = factRecord(
-        memory,
-        fact.canonicalKey,
-        String(values.get("answer")),
-        fact.scope,
-        values.has("sharingConsent"),
-        dateFrom(values),
-      );
-      next.supersedesId = fact.id;
+      const answer = String(values.get("answer") ?? "").trim();
+      if (
+        !answer ||
+        manual(fact.canonicalKey) ||
+        (fact.value.kind === "text" && manual(answer))
+      )
+        throw Error("Enter an answer without protected information.");
+      const editedValue = correctedValue(fact.value, answer);
+      const sameValue = answer === printable(fact);
+      const validUntil =
+        values.get("expiry") === fact.validUntil?.slice(0, 10)
+          ? fact.validUntil
+          : dateFrom(values);
+
       await update((draft) => {
-        draft.facts = draft.facts.map((item) =>
-          item.id === fact.id ? supersede(item) : item,
-        );
-        draft.facts.push(next);
+        const index = reviewedFactIndex(draft, fact);
+        const previous = draft.facts[index];
+        const historical = supersede(previous);
+        draft.facts[index] = historical;
+        draft.facts.push({
+          ...previous,
+          id: crypto.randomUUID(),
+          state: "confirmed",
+          value: editedValue,
+          confirmationId: crypto.randomUUID(),
+          sourceSpanIds: sameValue ? previous.sourceSpanIds : [],
+          sharingConsent:
+            previous.scope.kind !== "never" && values.has("sharingConsent"),
+          validUntil,
+          observedAt: sameValue ? previous.observedAt : undefined,
+          supersedesId: previous.id,
+          revision: 1,
+          createdAt: historical.updatedAt,
+          updatedAt: historical.updatedAt,
+        });
       });
       setStatus("Corrected fact saved.");
     });
@@ -499,7 +573,7 @@ function UnlockedPanel({
     void run(async () => {
       if (!confirm("Delete this fact from local memory?")) return;
       await update((draft) => {
-        draft.facts = draft.facts.filter((item) => item.id !== fact.id);
+        draft.facts.splice(reviewedFactIndex(draft, fact), 1);
       });
       setStatus("Fact deleted.");
     });
@@ -820,6 +894,13 @@ function UnlockedPanel({
             memory={memory}
             update={update}
             page={page}
+            conflictingFieldIds={
+              new Set(
+                proposals
+                  .filter(({ proposal }) => proposal.blockedByConflict)
+                  .map(({ field }) => field.id),
+              )
+            }
             assertCurrent={async () => {
               await session.assertCurrent(memory.revision);
               if (!page || pageRef.current !== page)
@@ -873,6 +954,34 @@ function dateFrom(values: FormData) {
   return typeof date === "string" && date
     ? new Date(`${date}T00:00:00Z`).toISOString()
     : undefined;
+}
+
+function correctedValue(value: Fact["value"], answer: string): Fact["value"] {
+  switch (value.kind) {
+    case "text":
+      return { kind: "text", value: answer };
+    case "number":
+      return { kind: "number", value: Number(answer) };
+    case "boolean":
+      return { kind: "boolean", value: answer === "true" };
+    case "date":
+      return { kind: "date", value: { ...value.value, date: answer } };
+  }
+}
+
+function reviewedFactIndex(draft: Memory, reviewed: Fact) {
+  const index = draft.facts.findIndex(({ id }) => id === reviewed.id);
+  const current = draft.facts[index];
+  if (
+    !current ||
+    current.ownerId !== reviewed.ownerId ||
+    current.revision !== reviewed.revision ||
+    current.deletedAt ||
+    current.state === "superseded"
+  ) {
+    throw Error("This fact changed. Review the saved fact before editing.");
+  }
+  return index;
 }
 
 function supersede(fact: Fact): Fact {

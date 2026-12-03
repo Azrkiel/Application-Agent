@@ -10,6 +10,7 @@ import {
   recordInterviewDecision,
   setStoryPart,
   storyParts,
+  summarizeInterview,
   summarizeStory,
 } from "@application-agent/applicant";
 import { manual } from "./core";
@@ -44,6 +45,14 @@ function saveAnswer(
   };
 }
 
+const interviewStatus = {
+  confirmed: "Confirmed",
+  conflict: "Conflicting answers",
+  declined: "Declined",
+  missing: "Needs an answer",
+  skipped: "Skipped",
+};
+
 export function ApplicantInterview({
   memory,
   update,
@@ -52,17 +61,22 @@ export function ApplicantInterview({
   update: Update;
 }) {
   const [mode, setMode] = useState<"interview" | "story">("interview");
+  const [paused, setPaused] = useState(false);
   const [selectedStory, setSelectedStory] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const now = new Date();
   const session = memory.interview ?? createInterview(memory.ownerId);
-  const question = nextInterviewQuestion(
+  const progress = summarizeInterview(
     session,
     onboardingQuestions,
     memory.facts,
     now,
   );
+  const active = progress.find(
+    ({ status }) => status === "missing" || status === "conflict",
+  );
+  const question = active?.question;
   const stories = memory.stories ?? [];
   const story = stories.find(({ id }) => id === selectedStory) ?? stories[0];
   const storySummary = story ? summarizeStory(story, memory.facts, now) : null;
@@ -258,52 +272,107 @@ export function ApplicantInterview({
           <option value="story">Story bank</option>
         </select>
       </label>
-      {mode === "interview" &&
-        (question ? (
-          <form
-            key={question.id}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void decideInterview(
-                "confirmed",
-                new FormData(event.currentTarget),
-              );
-            }}
-          >
-            <label>
-              {question.prompt}
-              <textarea name="answer" required maxLength={2000} />
-            </label>
-            <label>
-              Use of this answer
-              <select name="scope">
-                <option value="question">This interview question only</option>
-                <option value="global">All applications</option>
-              </select>
-            </label>
-            <label>
-              Expiry date (optional, UTC)
-              <input type="date" name="expiry" />
-            </label>
-            <button disabled={busy}>Confirm and save answer</button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void decideInterview("skipped")}
+      {mode === "interview" && (
+        <>
+          <p>
+            {progress.filter(({ status }) => status === "confirmed").length} of{" "}
+            {progress.length} answers confirmed.
+          </p>
+          <details>
+            <summary>Onboarding progress</summary>
+            <ul>
+              {progress.map(({ question, status }) => (
+                <li key={question.id}>
+                  {question.id === "contact-name"
+                    ? "Contact name"
+                    : question.id === "contact-email"
+                      ? "Contact email"
+                      : question.topic[0].toUpperCase() +
+                        question.topic.slice(1)}
+                  {" · "}
+                  {interviewStatus[status]}
+                </li>
+              ))}
+            </ul>
+          </details>
+          {paused ? (
+            <>
+              <p>
+                Interview paused. Confirmed answers and decisions are saved.
+              </p>
+              <button type="button" onClick={() => setPaused(false)}>
+                Resume interview
+              </button>
+            </>
+          ) : question ? (
+            <form
+              key={question.id}
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (active.status !== "conflict")
+                  void decideInterview(
+                    "confirmed",
+                    new FormData(event.currentTarget),
+                  );
+              }}
             >
-              Skip
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void decideInterview("declined")}
-            >
-              Decline
-            </button>
-          </form>
-        ) : (
-          <p>There are no unanswered interview questions.</p>
-        ))}
+              {active.status === "conflict" ? (
+                <p>
+                  {question.prompt} Review the conflicting answers in Applicant
+                  memory.
+                </p>
+              ) : (
+                <>
+                  <label>
+                    {question.prompt}
+                    <textarea name="answer" required maxLength={2000} />
+                  </label>
+                  <label>
+                    Use of this answer
+                    <select name="scope">
+                      <option value="question">
+                        This interview question only
+                      </option>
+                      <option value="global">All applications</option>
+                    </select>
+                  </label>
+                  <label>
+                    Expiry date (optional, UTC)
+                    <input type="date" name="expiry" />
+                  </label>
+                  <button disabled={busy}>Confirm and save answer</button>
+                </>
+              )}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void decideInterview("skipped")}
+              >
+                Skip
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void decideInterview("declined")}
+              >
+                Decline
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setPaused(true);
+                  setStatus("");
+                }}
+              >
+                Pause interview
+              </button>
+            </form>
+          ) : (
+            <p>No questions are pending.</p>
+          )}
+        </>
+      )}
       {mode === "story" && (
         <>
           <button
