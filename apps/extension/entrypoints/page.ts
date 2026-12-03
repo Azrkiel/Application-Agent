@@ -74,14 +74,43 @@ function treeScope(element: Element) {
   return root instanceof Document || root instanceof ShadowRoot ? root : null;
 }
 
+function labelText(container: HTMLElement, control: Candidate): string {
+  if (
+    !(
+      control instanceof HTMLSelectElement ||
+      control instanceof HTMLTextAreaElement
+    ) ||
+    !container.contains(control)
+  )
+    return container.innerText;
+  if (container === control) return "";
+
+  // Nested select options and default textarea content are values, not names.
+  return Array.from(container.childNodes, (node) => {
+    if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+    if (
+      !(node instanceof HTMLElement) ||
+      node.hidden ||
+      node.matches("[aria-hidden='true' i], script, style")
+    )
+      return "";
+    const style = getComputedStyle(node);
+    if (style.display === "none" || style.visibility !== "visible") return "";
+    return labelText(node, control);
+  }).join(" ");
+}
+
 function label(element: Candidate) {
   const scope = treeScope(element);
   const references = (element.getAttribute("aria-labelledby") ?? "")
     .split(/\s+/)
-    .map((id) => (id ? scope?.getElementById(id)?.innerText : ""))
+    .map((id) => {
+      const target = id && scope?.getElementById(id);
+      return target ? labelText(target, element) : "";
+    })
     .filter(Boolean);
   const attached = isNative(element)
-    ? Array.from(element.labels ?? [], (node) => node.innerText)
+    ? Array.from(element.labels ?? [], (node) => labelText(node, element))
     : [];
   return clean(
     references.join(" ") ||

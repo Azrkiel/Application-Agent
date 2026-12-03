@@ -56,7 +56,7 @@ test("measures approved fill accuracy and blocked writes on 100 synthetic contro
       case 1:
         return `<label>${label}<textarea name="${name}"></textarea></label>`;
       case 2:
-        return `<label for="${name}">${label}</label><select id="${name}" name="${name}"><option value="">Choose</option><option value="confirmed">Confirmed</option></select>`;
+        return `<label>${label}<select name="${name}"><option value="">Choose</option><option value="confirmed">Confirmed</option></select></label>`;
       default:
         return `<fieldset><legend>${label}</legend><label><input type="checkbox" name="${name}" value="confirmed">Confirmed</label></fieldset>`;
     }
