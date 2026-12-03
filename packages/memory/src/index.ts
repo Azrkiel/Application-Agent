@@ -111,14 +111,18 @@ function validateMemory(input: unknown): Memory {
   ];
   if (
     (memory.interview && memory.interview.ownerId !== memory.ownerId) ||
-    memory.stories?.some((story) => story.ownerId !== memory.ownerId)
+    memory.stories?.some((story) => story.ownerId !== memory.ownerId) ||
+    !uniqueIds(memory.stories ?? []) ||
+    !uniqueIds(memory.writingArtifacts ?? [])
   ) {
-    throw new Error("Invalid applicant interview or story ownership.");
+    throw new Error(
+      "Invalid interview or story ownership or duplicate record IDs.",
+    );
   }
 
   if (
     entries.some((entry) => entry.ownerId !== memory.ownerId) ||
-    new Set(entries.map((entry) => entry.id)).size !== entries.length
+    !uniqueIds(entries)
   ) {
     throw new Error("Invalid memory record ownership or duplicate record IDs.");
   }
@@ -144,6 +148,10 @@ function validateMemory(input: unknown): Memory {
     throw new Error("Fact references missing evidence.");
   }
   return memory;
+}
+
+function uniqueIds(entries: readonly { id: string }[]) {
+  return new Set(entries.map(({ id }) => id)).size === entries.length;
 }
 
 async function encrypt(
@@ -266,14 +274,27 @@ export class MemoryDatabase extends Dexie {
       exists,
       // add() rejects a duplicate owner, including a vault created since preview.
       restore: async () => {
-        await this.vaults.add(envelope);
-        return new MemorySession(this, envelope, key, memory);
+        // A restored vault is a new durable instance, even if the deleted
+        // vault's exact encrypted backup is being restored.
+        const restored = await encrypt(memory, key, envelope.salt);
+        await this.vaults.add(restored);
+        return new MemorySession(this, restored, key, memory);
       },
       restoreAsCopy: async () => {
         if (!copy) throw new Error("Preview the duplicate backup again.");
         // Concurrent confirmations attempt to add the same owner key.
         await this.vaults.add(copy.envelope);
         return new MemorySession(this, copy.envelope, copy.key, copy.memory);
+      },
+      previewReconciliation: async (currentPassphrase: string) => {
+        if (!exists) throw new Error("Preview a backup for an existing vault.");
+        const session = await this.openVault(memory.ownerId, currentPassphrase);
+        try {
+          return prepareReconciliation(session, memory);
+        } catch (error) {
+          session.lock();
+          throw error;
+        }
       },
     };
   }
@@ -298,6 +319,237 @@ async function prepareRestoreCopy(backup: Memory, passphrase: string) {
   const key = await derive(passphrase, salt);
   const envelope = await encrypt(memory, key, encode(salt));
   return { memory, key, envelope };
+}
+
+type RecordByKind = {
+  facts: Memory["facts"][number];
+  documents: Memory["documents"][number];
+  spans: Memory["spans"][number];
+  interview: NonNullable<Memory["interview"]>;
+  stories: NonNullable<Memory["stories"]>[number];
+  experiences: NonNullable<Memory["experiences"]>[number];
+  writingArtifacts: NonNullable<Memory["writingArtifacts"]>[number];
+};
+
+type VaultRecord = {
+  [Kind in keyof RecordByKind]: { kind: Kind; record: RecordByKind[Kind] };
+}[keyof RecordByKind];
+
+export type ReconciliationDifference = {
+  key: string;
+  current?: VaultRecord;
+  backup?: VaultRecord;
+  unavailableReason?: string;
+};
+
+function sectionRecords(memory: Memory) {
+  const records = new Map<string, VaultRecord>();
+  const add = <Kind extends Exclude<keyof RecordByKind, "interview">>(
+    kind: Kind,
+    entries: readonly RecordByKind[Kind][],
+  ) => {
+    for (const record of entries) {
+      records.set(kind + "/" + record.id, { kind, record } as VaultRecord);
+    }
+  };
+  add("facts", memory.facts);
+  add("documents", memory.documents);
+  add("spans", memory.spans);
+  add("stories", memory.stories ?? []);
+  add("experiences", memory.experiences ?? []);
+  add("writingArtifacts", memory.writingArtifacts ?? []);
+  if (memory.interview) {
+    records.set("interview", { kind: "interview", record: memory.interview });
+  }
+  return records;
+}
+
+function sameRecord(first: unknown, second: unknown) {
+  return first === second || JSON.stringify(first) === JSON.stringify(second);
+}
+
+function backupRestriction(
+  current: VaultRecord | undefined,
+  backup: VaultRecord | undefined,
+) {
+  if (!backup) return "Missing from backup. Keep the current record.";
+  if (!current) return;
+  if (
+    "deletedAt" in current.record &&
+    current.record.deletedAt &&
+    !("deletedAt" in backup.record && backup.record.deletedAt)
+  ) {
+    return "Keep the current deletion.";
+  }
+  if (
+    "revision" in current.record &&
+    "revision" in backup.record &&
+    backup.record.revision < current.record.revision
+  ) {
+    return "Keep the newer record revision.";
+  }
+}
+
+function prepareReconciliation(session: MemorySession, backup: Memory) {
+  const current = session.snapshot();
+  const currentRecords = sectionRecords(current);
+  const backupRecords = sectionRecords(backup);
+  const differences = new Map<string, ReconciliationDifference>();
+  for (const key of new Set([
+    ...currentRecords.keys(),
+    ...backupRecords.keys(),
+  ])) {
+    const existing = currentRecords.get(key);
+    const incoming = backupRecords.get(key);
+    if (!sameRecord(existing, incoming)) {
+      differences.set(key, {
+        key,
+        current: existing,
+        backup: incoming,
+        unavailableReason: backupRestriction(existing, incoming),
+      });
+    }
+  }
+  let committed = false;
+  return {
+    currentRevision: current.revision,
+    backupRevision: backup.revision,
+    differences: structuredClone([...differences.values()]),
+    cancel: () => {
+      if (!committed) session.lock();
+    },
+    commit: async (useBackup: readonly string[]) => {
+      const selections = new Set(useBackup);
+      if (!selections.size)
+        throw new Error("Choose at least one backup version.");
+      if (
+        [...selections].some((key) => {
+          const difference = differences.get(key);
+          return !difference?.backup || difference.unavailableReason;
+        })
+      ) {
+        throw new Error(
+          "Choose only backup versions available in this preview.",
+        );
+      }
+      await session.update((draft) => {
+        if (draft.revision !== current.revision) throw new MemoryConflict();
+        const records = new Map(currentRecords);
+        for (const key of selections) {
+          const incoming = backupRecords.get(key);
+          if (incoming) records.set(key, incoming);
+        }
+        applyReconciliation(
+          draft,
+          records,
+          selections,
+          differences,
+          currentRecords,
+          backupRecords,
+        );
+      });
+      committed = true;
+      return session;
+    },
+  };
+}
+
+function applyReconciliation(
+  draft: Memory,
+  records: ReadonlyMap<string, VaultRecord>,
+  selections: ReadonlySet<string>,
+  differences: ReadonlyMap<string, ReconciliationDifference>,
+  current: ReadonlyMap<string, VaultRecord>,
+  backup: ReadonlyMap<string, VaultRecord>,
+) {
+  draft.facts = [];
+  draft.documents = [];
+  draft.spans = [];
+  delete draft.interview;
+  delete draft.stories;
+  delete draft.experiences;
+  delete draft.writingArtifacts;
+  for (const [key, entry] of records) {
+    const fromBackup = selections.has(key);
+    const origin = fromBackup ? backup : current;
+    const matchesOrigin = (recordKey: string) =>
+      !differences.has(recordKey) ||
+      records.get(recordKey) === origin.get(recordKey);
+    const keepSource = (sourceKey: string) => {
+      if (!records.has(sourceKey) || !matchesOrigin(sourceKey)) {
+        throw new Error(
+          "These choices would change a record’s source evidence. Select matching source and evidence versions.",
+        );
+      }
+    };
+    const keepFactReference = (id: string, revision: number) => {
+      const factKey = "facts/" + id;
+      const original = origin.get(factKey);
+      const selected = records.get(factKey);
+      const wasCurrent =
+        original?.kind === "facts" && original.record.revision === revision;
+      const isCurrent =
+        selected?.kind === "facts" && selected.record.revision === revision;
+      // Existing citations can become stale after a correction. A citation
+      // must never become current for an unrelated version with the same ID.
+      if (
+        (isCurrent || (fromBackup && wasCurrent)) &&
+        !matchesOrigin(factKey)
+      ) {
+        throw new Error(
+          "These choices would change a revision-bound citation. Select matching fact and citation versions.",
+        );
+      }
+      if (isCurrent) {
+        for (const spanId of selected.record.sourceSpanIds) {
+          const spanKey = "spans/" + spanId;
+          keepSource(spanKey);
+          const span = records.get(spanKey);
+          if (span?.kind === "spans")
+            keepSource("documents/" + span.record.sourceId);
+        }
+      }
+    };
+    switch (entry.kind) {
+      case "facts":
+        for (const id of entry.record.sourceSpanIds) keepSource("spans/" + id);
+        draft.facts.push(entry.record);
+        break;
+      case "documents":
+        draft.documents.push(entry.record);
+        break;
+      case "spans":
+        keepSource("documents/" + entry.record.sourceId);
+        draft.spans.push(entry.record);
+        break;
+      case "interview":
+        for (const decision of entry.record.decisions) {
+          if (decision.kind === "confirmed") {
+            keepFactReference(decision.factId, decision.factRevision);
+          }
+        }
+        draft.interview = entry.record;
+        break;
+      case "stories":
+        for (const part of Object.values(entry.record.parts)) {
+          keepFactReference(part.factId, part.revision);
+        }
+        (draft.stories ??= []).push(entry.record);
+        break;
+      case "experiences":
+        for (const field of Object.values(entry.record.fields)) {
+          keepFactReference(field.factId, field.factRevision);
+        }
+        (draft.experiences ??= []).push(entry.record);
+        break;
+      case "writingArtifacts":
+        for (const evidence of entry.record.evidence) {
+          keepFactReference(evidence.factId, evidence.factRevision);
+        }
+        (draft.writingArtifacts ??= []).push(entry.record);
+        break;
+    }
+  }
 }
 
 export class MemorySession {

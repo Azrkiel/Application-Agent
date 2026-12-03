@@ -103,3 +103,39 @@ describe("encrypted memory scope adapter", () => {
     ).toHaveLength(1);
   });
 });
+
+it.each([
+  "Why are you interested in this employer?",
+  "What drew you to this role?",
+  "What attracted you to our organization?",
+  "Why_company",
+])("requires application-bound reuse for %s", async (question) => {
+  const page = await scan("https://jobs.lever.co/alpha/apply?job=one");
+  const other = await scan("https://jobs.lever.co/alpha/apply?job=two");
+  expect(() =>
+    factRecord(
+      empty,
+      question,
+      "My confirmed reason.",
+      { kind: "global" },
+      false,
+    ),
+  ).toThrow(/application or question only/);
+  const scoped = factRecord(
+    empty,
+    question,
+    "My confirmed reason.",
+    selectScope("application", page, question),
+    false,
+  );
+  const historical = {
+    ...scoped,
+    id: crypto.randomUUID(),
+    scope: { kind: "global" as const },
+  };
+  const memory = { ...empty, facts: [historical, scoped] };
+  expect(matchingFacts(memory, page, question).map(({ id }) => id)).toEqual([
+    scoped.id,
+  ]);
+  expect(matchingFacts(memory, other, question)).toEqual([]);
+});

@@ -8,10 +8,16 @@ import {
 import type { Fact, Scope, SourceDocument } from "@application-agent/contracts";
 import {
   MemoryDatabase,
+  MemoryConflict,
   MemorySession,
   eligibleFacts,
   type Memory,
+  type ReconciliationDifference,
 } from "@application-agent/memory";
+import {
+  isApplicationMotivation,
+  isApplicationScoped,
+} from "@application-agent/agent-core";
 import { key, manual, type Profile, type SourceKind } from "./core";
 import { applicationScope, type PageScan } from "./page-client";
 
@@ -19,6 +25,155 @@ const database = new MemoryDatabase();
 const lockAfter = 10 * 60 * 1000;
 const maxBackup = 64 * 1024 * 1024;
 type RestorePreview = Awaited<ReturnType<MemoryDatabase["previewRestore"]>>;
+type Reconciliation = Awaited<
+  ReturnType<RestorePreview["previewReconciliation"]>
+>;
+
+const recordLabels = {
+  facts: "Fact",
+  documents: "Source document",
+  spans: "Evidence span",
+  interview: "Interview decisions",
+  stories: "Story",
+  experiences: "Experience",
+  writingArtifacts: "Written response",
+};
+
+function RecordVersion({
+  label,
+  entry,
+}: {
+  label: string;
+  entry: ReconciliationDifference["current"];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  if (!entry) return <p>{label} version is absent.</p>;
+  const { record } = entry;
+  let summary: string;
+  switch (entry.kind) {
+    case "facts": {
+      const fact = entry.record;
+      const scope =
+        "id" in fact.scope
+          ? `${fact.scope.kind} (${fact.scope.id})`
+          : fact.scope.kind;
+      const value =
+        fact.value.kind === "date"
+          ? fact.value.value.date
+          : String(fact.value.value);
+      summary = `${fact.deletedAt ? "Deleted" : fact.state} · ${value} · scope ${scope} · sharing ${fact.sharingConsent ? "allowed" : "off"}`;
+      break;
+    }
+    case "documents":
+      summary = entry.record.title;
+      break;
+    case "spans":
+      summary = entry.record.quote;
+      break;
+    case "interview":
+      summary = `${entry.record.decisions.length} recorded decisions`;
+      break;
+    case "stories":
+      summary = Object.keys(entry.record.parts).join(", ") || "Empty story";
+      break;
+    case "experiences":
+      summary = entry.record.deletedAt
+        ? "Deleted experience"
+        : entry.record.kind;
+      break;
+    case "writingArtifacts":
+      summary = entry.record.question;
+      break;
+  }
+  return (
+    <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary style={{ overflowWrap: "anywhere" }}>
+        {label} version
+        {"revision" in record ? ` (revision ${record.revision})` : ""} ·{" "}
+        {summary}
+      </summary>
+      {expanded && (
+        <p style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>
+          {JSON.stringify(
+            record,
+            (key, value: unknown) => (key === "rawRef" ? undefined : value),
+            2,
+          )}
+        </p>
+      )}
+    </details>
+  );
+}
+
+function ReconciliationChoices({
+  reconciliation,
+  onCommit,
+  onCancel,
+}: {
+  reconciliation: Reconciliation;
+  onCommit: (keys: string[]) => void;
+  onCancel: () => void;
+}) {
+  const [selected, setSelected] = useState(new Set<string>());
+  return (
+    <>
+      <h2>Reconcile vault records</h2>
+      <p>
+        Current vault revision {reconciliation.currentRevision}, backup revision{" "}
+        {reconciliation.backupRevision}. Choose the backup versions you want to
+        use. Backup-only records may include records you previously deleted.
+      </p>
+      {reconciliation.differences.length === 0 && (
+        <p>Both versions contain the same records.</p>
+      )}
+      {reconciliation.differences.map((difference) => {
+        const entry = difference.current ?? difference.backup;
+        if (!entry) return null;
+        const title =
+          entry.kind === "facts"
+            ? entry.record.canonicalKey
+            : recordLabels[entry.kind];
+        return (
+          <fieldset key={difference.key}>
+            <legend>{title}</legend>
+            <RecordVersion label="Current" entry={difference.current} />
+            <RecordVersion label="Backup" entry={difference.backup} />
+            {difference.unavailableReason ? (
+              <p>{difference.unavailableReason}</p>
+            ) : (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={selected.has(difference.key)}
+                  onChange={(event) => {
+                    const checked = event.currentTarget.checked;
+                    setSelected((keys) => {
+                      const next = new Set(keys);
+                      if (checked) next.add(difference.key);
+                      else next.delete(difference.key);
+                      return next;
+                    });
+                  }}
+                />
+                Use backup version
+              </label>
+            )}
+          </fieldset>
+        );
+      })}
+      <button
+        type="button"
+        disabled={!selected.size}
+        onClick={() => onCommit([...selected])}
+      >
+        Confirm reconciliation
+      </button>
+      <button type="button" onClick={onCancel}>
+        Cancel reconciliation
+      </button>
+    </>
+  );
+}
 
 export function VaultGate({
   children,
@@ -28,6 +183,7 @@ export function VaultGate({
   const [owners, setOwners] = useState<string[] | null>(null);
   const [session, setSession] = useState<MemorySession>();
   const [preview, setPreview] = useState<RestorePreview>();
+  const [reconciliation, setReconciliation] = useState<Reconciliation>();
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const mounted = useRef(true);
@@ -68,6 +224,27 @@ export function VaultGate({
     };
   }, [session]);
 
+  useEffect(() => {
+    if (!reconciliation) return;
+    let timeout: number;
+    const renew = () => {
+      window.clearTimeout(timeout);
+      timeout = window.setTimeout(() => {
+        setReconciliation(undefined);
+        setPreview(undefined);
+        setStatus("Reconciliation locked after 10 minutes of inactivity.");
+      }, lockAfter);
+    };
+    const signals = ["pointerdown", "keydown"] as const;
+    signals.forEach((name) => window.addEventListener(name, renew));
+    renew();
+    return () => {
+      window.clearTimeout(timeout);
+      signals.forEach((name) => window.removeEventListener(name, renew));
+      reconciliation.cancel();
+    };
+  }, [reconciliation]);
+
   async function perform(action: () => Promise<void>) {
     setBusy(true);
     setStatus("");
@@ -99,6 +276,7 @@ export function VaultGate({
       if (mounted.current) setSession(unlocked);
       else unlocked.lock();
       setPreview(undefined);
+      setReconciliation(undefined);
     });
   }
 
@@ -109,6 +287,7 @@ export function VaultGate({
     form.reset();
     void perform(async () => {
       setPreview(undefined);
+      setReconciliation(undefined);
       const file = data.get("backup");
       if (!(file instanceof File) || !file.size || file.size > maxBackup) {
         throw Error("Choose an encrypted backup under 64 MB.");
@@ -118,6 +297,35 @@ export function VaultGate({
         String(data.get("passphrase")),
       );
       setPreview(result);
+    });
+  }
+
+  function inspectReconciliation(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!preview) return;
+    const form = event.currentTarget;
+    const passphrase = String(new FormData(form).get("currentPassphrase"));
+    form.reset();
+    void perform(async () => {
+      const result = await preview.previewReconciliation(passphrase);
+      if (mounted.current) setReconciliation(result);
+      else result.cancel();
+    });
+  }
+
+  function commitReconciliation(keys: string[]) {
+    if (!reconciliation) return;
+    void perform(async () => {
+      try {
+        const unlocked = await reconciliation.commit(keys);
+        if (mounted.current) setSession(unlocked);
+        else unlocked.lock();
+        setPreview(undefined);
+        setReconciliation(undefined);
+      } catch (error) {
+        if (error instanceof MemoryConflict) setReconciliation(undefined);
+        throw error;
+      }
     });
   }
 
@@ -218,8 +426,9 @@ export function VaultGate({
                   </p>
                   {preview.exists && (
                     <p>
-                      This backup belongs to an existing vault. Restore it as a
-                      separate copy to keep both versions.
+                      This backup belongs to an existing vault. Review
+                      individual records for reconciliation or restore it as a
+                      separate copy.
                     </p>
                   )}
                   <button
@@ -231,6 +440,7 @@ export function VaultGate({
                         if (mounted.current) setSession(unlocked);
                         else unlocked.lock();
                         setPreview(undefined);
+                        setReconciliation(undefined);
                       })
                     }
                   >
@@ -238,9 +448,36 @@ export function VaultGate({
                       ? "Restore as separate copy"
                       : "Restore this vault"}
                   </button>
-                  <button onClick={() => setPreview(undefined)}>
+                  <button
+                    onClick={() => {
+                      setPreview(undefined);
+                      setReconciliation(undefined);
+                    }}
+                  >
                     Cancel preview
                   </button>
+                  {preview.exists &&
+                    (reconciliation ? (
+                      <ReconciliationChoices
+                        reconciliation={reconciliation}
+                        onCommit={commitReconciliation}
+                        onCancel={() => setReconciliation(undefined)}
+                      />
+                    ) : (
+                      <form onSubmit={inspectReconciliation}>
+                        <label>
+                          Current vault passphrase
+                          <input
+                            name="currentPassphrase"
+                            type="password"
+                            minLength={12}
+                            required
+                            autoComplete="current-password"
+                          />
+                        </label>
+                        <button>Review reconciliation</button>
+                      </form>
+                    ))}
                 </>
               )}
             </details>
@@ -325,6 +562,15 @@ export function factRecord(
   if (!question.trim() || !answer.trim() || manual(question)) {
     throw Error("Missing or manual-only fact.");
   }
+  if (
+    isApplicationMotivation(question) &&
+    scope.kind !== "never" &&
+    !isApplicationScoped(scope)
+  ) {
+    throw Error(
+      "Save motivation answers for this application or question only.",
+    );
+  }
   const time = new Date().toISOString();
   return {
     schemaVersion: 1,
@@ -353,7 +599,12 @@ export function matchingFacts(
   return eligibleFacts(memory, lookup(page, question)).flatMap((fact) =>
     fact.state === "confirmed" &&
     fact.value.kind === "text" &&
-    !manual(fact.canonicalKey)
+    !manual(fact.canonicalKey) &&
+    (!(
+      isApplicationMotivation(fact.canonicalKey) ||
+      isApplicationMotivation(question)
+    ) ||
+      isApplicationScoped(fact.scope))
       ? [
           {
             id: fact.id,

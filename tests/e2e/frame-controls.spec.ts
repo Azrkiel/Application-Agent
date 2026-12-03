@@ -36,6 +36,7 @@ test("fills the exact same-origin frame and leaves foreign and stale frames unto
       <label>Top email<input type="email"></label>
       <iframe id="same" src="${fixtureURL}?frame=same"></iframe>
       <iframe id="foreign" src="http://localhost:8765/demo-application.html?frame=foreign"></iframe>
+      <iframe id="empty" src="${fixtureURL}?frame=empty"></iframe>
     `);
     const sameEmail = fixture.frameLocator("#same").getByLabel("Email address");
     const foreignEmail = fixture
@@ -43,6 +44,9 @@ test("fills the exact same-origin frame and leaves foreign and stale frames unto
       .getByLabel("Email address");
     await expect(sameEmail).toBeEmpty();
     await expect(foreignEmail).toBeEmpty();
+    const emptyFrame = fixture.frameLocator("#empty").locator("body");
+    await expect(emptyFrame).toContainText("Practice application");
+    await emptyFrame.evaluate((body) => body.replaceChildren());
 
     const panel = await context.newPage();
     const origin = "chrome-extension://" + new URL(worker.url()).hostname;
@@ -77,6 +81,31 @@ test("fills the exact same-origin frame and leaves foreign and stale frames unto
       name: /Approve this exact answer/,
     });
     await approval.check();
+    await panel.evaluate(() => {
+      const execute = chrome.scripting.executeScript.bind(chrome.scripting);
+      chrome.scripting.executeScript = ((
+        injection: Parameters<typeof execute>[0],
+      ) => {
+        const action = injection.args?.[1] as { kind?: string } | undefined;
+        if (action?.kind !== "fill") return execute(injection);
+        return new Promise((resolve, reject) => {
+          window.addEventListener(
+            "release-test-fill",
+            () => {
+              execute(injection).then(resolve, reject);
+            },
+            { once: true },
+          );
+          document.body.dataset.fillPending = "true";
+          chrome.scripting.executeScript = execute;
+        });
+      }) as typeof execute;
+    });
+    await panel.locator("#fill").click();
+    await expect(panel.locator("body")).toHaveAttribute(
+      "data-fill-pending",
+      "true",
+    );
 
     await fixture.locator("#same").evaluate((iframe) => {
       (iframe as HTMLIFrameElement).src += "&reload=1";
@@ -86,13 +115,21 @@ test("fills the exact same-origin frame and leaves foreign and stale frames unto
         fixture.frames().some((frame) => frame.url().includes("reload=1")),
       )
       .toBe(true);
-    await expect(panel.locator("#status")).toContainText(
-      "Application changed. Scan the current page.",
+    await panel.evaluate(() =>
+      window.dispatchEvent(new Event("release-test-fill")),
     );
+    await expect(panel.locator("#status")).toContainText(
+      "Filled 0 approved fields.",
+    );
+    await expect(approval).not.toBeChecked();
     await expect(panel.locator("#fill")).toBeDisabled();
     await expect(sameEmail).toBeEmpty();
 
-    await panel.locator("#scan").click();
+    await emptyFrame.evaluate((body) => {
+      body.innerHTML = "<label>Late frame question <input></label>";
+    });
+    await expect(fields).toContainText("Late frame question");
+
     await approval.check();
     await panel.locator("#fill").click();
     await expect(sameEmail).toHaveValue("frame@example.test");

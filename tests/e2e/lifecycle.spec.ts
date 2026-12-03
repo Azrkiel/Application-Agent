@@ -52,11 +52,17 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
         new URL(worker.url()).hostname +
         "/sidepanel.html",
     );
-    await panel.evaluate((url) => {
+    await panel.evaluate(async (url) => {
       const query = chrome.tabs.query.bind(chrome.tabs);
+      const fixtureQuery = { url: "http://127.0.0.1:8765/*" };
+      const tabId = (await query(fixtureQuery)).find(
+        (tab) => tab.url === url,
+      )?.id;
+      if (tabId === undefined)
+        throw Error("Fixture application tab not found.");
       chrome.tabs.query = (async () =>
-        (await query({ url: "http://127.0.0.1:8765/*" })).filter(
-          (tab) => tab.url === url,
+        (await query(fixtureQuery)).filter(
+          (tab) => tab.id === tabId,
         )) as typeof query;
     }, page.url());
     return { panel, page };
@@ -112,6 +118,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .getByLabel("Document", { exact: true })
       .setInputFiles("tests/fixtures/synthetic-essay.txt");
     await panel.getByLabel("I wrote this essay.").check();
+    await panel.getByLabel(/Allow excerpts from this essay/).check();
     await panel.getByRole("button", { name: "Import document" }).click();
     await expect(panel.getByLabel("Extracted source text")).toHaveValue(
       /The bracket still scraped/,
@@ -182,6 +189,15 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       panel.getByText("There are no unanswered interview questions."),
     ).toBeVisible();
 
+    await page.evaluate(() => {
+      const label = document.createElement("label");
+      label.textContent = "Résumé upload";
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".pdf,.docx";
+      label.append(input);
+      document.querySelector("form")?.append(label);
+    });
     await panel.locator("#scan").click();
     const fields = panel.locator("#fields");
     await expect(fields).toContainText("Jordan Example");
@@ -210,6 +226,20 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     ).toBeVisible();
     await panel.getByLabel("Draft method").selectOption("outbound");
     await panel
+      .getByLabel("Permitted writing sample")
+      .selectOption({ label: "synthetic-essay.txt" });
+    await panel
+      .getByText("Review writing sample and style", { exact: true })
+      .click();
+    await expect(
+      panel
+        .getByRole("blockquote")
+        .filter({ hasText: "The bracket still scraped." }),
+    ).toBeVisible();
+    await panel
+      .getByLabel("Style notes for this handoff (optional)")
+      .fill("Keep the short opening sentence.");
+    await panel
       .getByRole("button", { name: "Prepare outbound prompt" })
       .click();
     const prompt = await panel
@@ -217,6 +247,12 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .inputValue();
     const packet = JSON.parse(prompt.split("\n\nDATA\n\n").at(-1)!);
     expect(packet.evidence).toHaveLength(1);
+    expect(prompt).toContain("Application Agent writing skill v1");
+    expect(prompt).toContain("Keep the short opening sentence.");
+    expect(packet.writingSamples).toEqual([
+      expect.stringContaining("The bracket still scraped."),
+    ]);
+    expect(packet.evidence[0].quote).toBe("I designed a CAD bracket.");
     expect(prompt).not.toContain("jordan@example.test");
     const pasted = panel.getByLabel("Paste structured response");
     await pasted.fill(
@@ -247,6 +283,30 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await expect(
       panel.getByRole("heading", { name: "Draft for review" }),
     ).toBeVisible();
+
+    await panel
+      .getByText("Revise with confirmed excerpts", { exact: true })
+      .click();
+    const revision = panel
+      .locator("details")
+      .filter({
+        has: panel.getByRole("button", {
+          name: "Validate revision and review exact text",
+        }),
+      })
+      .last();
+    await revision
+      .getByRole("checkbox", { name: "I designed a CAD bracket." })
+      .uncheck();
+    await expect(
+      panel.getByRole("heading", { name: "Draft for review" }),
+    ).toHaveCount(0);
+    await revision
+      .getByRole("checkbox", { name: "I designed a CAD bracket." })
+      .check();
+    await revision
+      .getByRole("button", { name: "Validate revision and review exact text" })
+      .click();
 
     await panel
       .getByRole("button", { name: "Review this answer for fill" })
@@ -282,31 +342,118 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await expect(
       panel.getByRole("button", { name: "Download response" }),
     ).toBeVisible();
-    await panel
-      .getByText("Tailor and export a résumé", { exact: true })
-      .click();
+    await panel.getByLabel("Workspace").selectOption({ label: "Story bank" });
+    await panel.getByRole("button", { name: "New story" }).click();
+    for (const [question, answer, reuse] of [
+      [
+        "What was happening at the time?",
+        "We tested a bracket prototype.",
+        "global",
+      ],
+      [
+        "What task or goal were you responsible for?",
+        "Confidential fixture objective.",
+        "never",
+      ],
+      [
+        "What did you personally do?",
+        "I tracked noise during testing.",
+        "global",
+      ],
+    ]) {
+      const detail = panel.getByLabel(question, { exact: true });
+      await detail.fill(answer);
+      await panel.getByLabel("Use of this detail").selectOption(reuse);
+      await panel
+        .getByRole("button", { name: "Confirm and save story detail" })
+        .click();
+      await expect(detail).toHaveCount(0);
+    }
+
+    const fileField = fields
+      .locator("article")
+      .filter({ hasText: "Résumé upload" });
+    await expect(fileField).toContainText(
+      "Choose your file directly in the application.",
+    );
+    const openExport = fileField.getByRole("button", {
+      name: "Open résumé export",
+    });
+    await openExport.focus();
+    await panel.keyboard.press("Enter");
+    await expect(
+      panel.getByText("Tailor and export a résumé", { exact: true }),
+    ).toBeFocused();
+    await expect(page.getByLabel("Résumé upload")).toHaveValue("");
     await panel
       .getByLabel("Original résumé")
       .selectOption({ label: "synthetic-jordan.pdf" });
     await panel
       .getByLabel("Job posting", { exact: true })
       .fill("Requirements\n- Experience designing CAD brackets");
+    const selectStory = panel
+      .getByRole("group", { name: "Interview stories" })
+      .getByRole("checkbox", { name: "Story 1" });
+    await selectStory.check();
     await panel.getByRole("button", { name: "Build review pack" }).click();
-    await expect(panel.getByLabel("Review document")).toHaveValue(
-      /Interview Readiness Pack/,
+    const reviewDocument = panel.getByLabel("Review document");
+    await expect(reviewDocument).toHaveValue(/Interview Readiness Pack/);
+    await expect(reviewDocument).toHaveValue(/Story 1 · Incomplete/);
+    await expect(reviewDocument).toHaveValue(
+      /I tracked noise during testing.*applicant confirmation/,
+    );
+    await expect(reviewDocument).toHaveValue(/task: Missing/);
+    await expect(reviewDocument).not.toHaveValue(
+      /Confidential fixture objective/,
+    );
+    await expect(panel.getByLabel("ATS résumé")).not.toHaveValue(
+      /I tracked noise during testing/,
     );
     await panel
       .getByRole("button", { name: "Approve exact documents" })
       .click();
+    let approvedPdf:
+      | { name: string; mimeType: string; buffer: Buffer }
+      | undefined;
     for (const extension of ["PDF", "DOCX"]) {
       const download = panel.waitForEvent("download");
       await panel
         .getByRole("button", { name: "Download résumé " + extension })
         .click();
-      expect((await download).suggestedFilename()).toMatch(
+      const exported = await download;
+      expect(exported.suggestedFilename()).toMatch(
         new RegExp("\\." + extension.toLowerCase() + "$"),
       );
+      if (extension === "PDF") {
+        const exportedPath = await exported.path();
+        expect(exportedPath).toBeTruthy();
+        approvedPdf = {
+          name: exported.suggestedFilename(),
+          mimeType: "application/pdf",
+          buffer: await readFile(exportedPath!),
+        };
+      }
     }
+
+    const reviewDownload = panel.waitForEvent("download");
+    await panel.getByRole("button", { name: "Download review pack" }).click();
+    const reviewPath = await (await reviewDownload).path();
+    expect(reviewPath).toBeTruthy();
+    const reviewText = await readFile(reviewPath!, "utf8");
+    expect(reviewText).toContain("I tracked noise during testing.");
+    expect(reviewText).not.toContain("Confidential fixture objective.");
+    await selectStory.uncheck();
+    await expect(
+      panel.getByRole("button", { name: "Download review pack" }),
+    ).toHaveCount(0);
+
+    expect(approvedPdf).toBeTruthy();
+    await page.getByLabel("Résumé upload").setInputFiles(approvedPdf!);
+    await expect(page.getByLabel("Résumé upload")).toHaveValue(/\.pdf$/i);
+    await expect(page.locator("body")).not.toHaveAttribute(
+      "data-submitted",
+      "yes",
+    );
 
     await browser?.close();
     const second = await open("second");
@@ -339,6 +486,41 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .click();
     await expect(secondEmail).toContainText("corrected@example.test");
     await expect(second.panel.locator("#fill")).toBeDisabled();
+
+    const reuseEditor = second.panel.locator("#facts > section").filter({
+      hasText: "corrected@example.test",
+    });
+    const reuseScope = reuseEditor.getByLabel("Change reuse scope");
+    async function changeFixtureStep(job: string) {
+      const marker = "Fixture step " + job;
+      await second.page.evaluate(
+        ({ job, marker }) => {
+          history.pushState(null, "", "?job=" + job);
+          document.querySelector("#fixture-step")?.remove();
+          const label = document.createElement("label");
+          label.id = "fixture-step";
+          label.textContent = marker;
+          label.append(document.createElement("input"));
+          document.querySelector("form")?.append(label);
+        },
+        { job, marker },
+      );
+      await expect(second.panel.locator("#fields")).toContainText(marker);
+    }
+    await reuseScope.selectOption("application");
+    await changeFixtureStep("third");
+    await expect(reuseScope).toHaveValue("keep");
+    await changeFixtureStep("second");
+    await expect(secondEmail).toContainText("corrected@example.test");
+    await reuseScope.selectOption("application");
+    await reuseEditor
+      .getByRole("button", { name: "Confirm reuse change" })
+      .click();
+    await expect(reuseEditor).toContainText("This application only");
+    await changeFixtureStep("third");
+    await expect(secondEmail).toContainText("I do not know the answer.");
+    await changeFixtureStep("second");
+    await expect(secondEmail).toContainText("corrected@example.test");
 
     const encryptedDownload = second.panel.waitForEvent("download");
     await second.panel

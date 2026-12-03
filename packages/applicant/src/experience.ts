@@ -217,3 +217,39 @@ export function readExperienceField(
   if (conflictingFact) return { status: "conflict" };
   return { status: "known", fact, value };
 }
+
+/** Search only the fields visible in the supplied access context. */
+export function searchExperiences(
+  ownerId: string,
+  records: readonly Experience[],
+  facts: readonly Fact[],
+  now: Date,
+  access: ExperienceAccess,
+  query: { text?: string; kind?: ExperienceKind },
+) {
+  const words =
+    query.text?.trim().toLowerCase().split(/\s+/u).filter(Boolean) ?? [];
+  const ownerFacts = facts.filter((fact) => fact.ownerId === ownerId);
+  return records.flatMap((record) => {
+    if (
+      record.ownerId !== ownerId ||
+      record.deletedAt ||
+      (query.kind && record.kind !== query.kind)
+    )
+      return [];
+    const details = experienceFields.map((field) => ({
+      field,
+      result: readExperienceField(record, field, ownerFacts, now, access),
+    }));
+    const visible = details.flatMap(({ result }) => {
+      if (result.status !== "known") return [];
+      return result.value.kind === "date"
+        ? [result.value.value.date]
+        : [String(result.value.value)];
+    });
+    if (access.kind === "reuse" && !visible.length) return [];
+    const text = visible.join(" ").toLowerCase();
+    if (!words.every((word) => text.includes(word))) return [];
+    return [{ id: record.id, kind: record.kind, details }];
+  });
+}
