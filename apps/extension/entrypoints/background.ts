@@ -34,15 +34,26 @@ export default defineBackground(() => {
     });
   }
 
+  function permittedJobOrigin(url: string | undefined) {
+    if (!url || !origins.length) return;
+    const platform = detectApplication(url);
+    if (!platform) return;
+    const origin = new URL(url).origin + "/*";
+    if (
+      origins.includes(origin) ||
+      (platform === "workday" &&
+        origins.includes(ATS_PLATFORMS.workday.origins[0]))
+    ) {
+      return origin;
+    }
+  }
+
   async function setBadge(tab: chrome.tabs.Tab) {
     if (tab.id === undefined) return;
+    const origin = permittedJobOrigin(tab.url);
     if (
-      !detectApplication(tab.url) ||
-      !origins.length ||
-      !tab.url ||
-      !(await chrome.permissions.contains({
-        origins: [new URL(tab.url).origin + "/*"],
-      }))
+      !origin ||
+      !(await chrome.permissions.contains({ origins: [origin] }))
     ) {
       await clearBadge(tab.id);
       return;
@@ -61,7 +72,7 @@ export default defineBackground(() => {
   ) => {
     if (
       (change.url !== undefined || change.status === "complete") &&
-      detectApplication(observed.url)
+      permittedJobOrigin(observed.url)
     ) {
       schedule(async () => {
         const tab = await chrome.tabs.get(tabId).catch(() => undefined);
