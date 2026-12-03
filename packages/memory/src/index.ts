@@ -61,6 +61,17 @@ const envelopeSchema = z.strictObject({
 });
 type Envelope = z.infer<typeof envelopeSchema>;
 
+function sameEnvelope(current: Envelope | undefined, expected: Envelope) {
+  return (
+    current?.version === expected.version &&
+    current.ownerId === expected.ownerId &&
+    current.revision === expected.revision &&
+    current.salt === expected.salt &&
+    current.nonce === expected.nonce &&
+    current.ciphertext === expected.ciphertext
+  );
+}
+
 function decode(encoded: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
 }
@@ -591,7 +602,7 @@ export class MemorySession {
 
     await this.database.transaction("rw", this.database.vaults, async () => {
       const current = await this.database.vaults.get(previous.ownerId);
-      if (this.#key !== key || current?.ciphertext !== previous.ciphertext)
+      if (this.#key !== key || !sameEnvelope(current, previous))
         throw new MemoryConflict();
       await this.database.vaults.put(envelope);
     });
@@ -606,7 +617,7 @@ export class MemorySession {
     if (
       !this.#key ||
       previous.revision !== expectedRevision ||
-      current?.ciphertext !== previous.ciphertext
+      !sameEnvelope(current, previous)
     ) {
       throw new MemoryConflict();
     }

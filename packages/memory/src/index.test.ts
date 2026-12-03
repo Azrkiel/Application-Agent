@@ -108,6 +108,23 @@ describe("encrypted applicant memory", () => {
     ).toHaveLength(1);
   });
 
+  it("rejects stale vault operations when stored metadata changes without a new ciphertext", async () => {
+    const session = await database.create(secret);
+    const { ownerId } = session.snapshot();
+    expect(await database.vaults.update(ownerId, { revision: 1 })).toBe(1);
+    const altered = await database.vaults.get(ownerId);
+
+    await expect(session.exportEncrypted()).rejects.toBeInstanceOf(
+      MemoryConflict,
+    );
+    await expect(
+      session.update((memory) => memory.facts.push(fact(ownerId))),
+    ).rejects.toBeInstanceOf(MemoryConflict);
+    await expect(session.deleteVault()).rejects.toBeInstanceOf(MemoryConflict);
+    expect(session.snapshot().revision).toBe(0);
+    expect(await database.vaults.get(ownerId)).toEqual(altered);
+  });
+
   it("previews, restores and deletes an authenticated backup", async () => {
     const session = await database.create(secret);
     const owner = session.snapshot().ownerId;
