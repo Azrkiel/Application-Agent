@@ -82,3 +82,6 @@ small {
   padding: 0;
   min-inline-size: 0;
 }
+.revision-preview {
+  white-space: pre-wrap;
+}

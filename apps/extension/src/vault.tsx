@@ -648,11 +648,15 @@ export async function sourceRecord(
 export async function legacyRecords(memory: Memory, profile: Profile) {
   const facts = await Promise.all(
     profile.facts.map(async (fact) => {
-      let scope: Scope;
-      if (fact.scope === "global") scope = { kind: "global" };
-      else if (/^application:v1:[a-f0-9]{64}$/.test(fact.scope)) {
+      let scope: Scope = { kind: "never" };
+      if (/^application:v1:[a-f0-9]{64}$/.test(fact.scope)) {
         scope = { kind: "application", id: scopeId(fact.scope) };
-      } else scope = { kind: "never" };
+      } else if (
+        fact.scope === "global" &&
+        !isApplicationMotivation(fact.question)
+      ) {
+        scope = { kind: "global" };
+      }
       const record = factRecord(
         memory,
         fact.question,

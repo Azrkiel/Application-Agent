@@ -8,6 +8,7 @@ import {
   matchingFacts,
   selectScope,
 } from "./vault";
+import { validateProfile } from "./core";
 
 async function scan(url: string): Promise<PageScan> {
   return {
@@ -101,6 +102,56 @@ describe("encrypted memory scope adapter", () => {
     expect(
       matchingFacts({ ...empty, ...migrated }, page, "First name"),
     ).toHaveLength(1);
+  });
+
+  it("preserves historical global motivation privately and migrates other confirmed facts", async () => {
+    const page = await scan("https://jobs.lever.co/alpha/apply?job=one");
+    const other = await scan("https://jobs.lever.co/alpha/apply?job=two");
+    const motivation = "Why are you interested in this employer?";
+    const profile = validateProfile({
+      version: 1,
+      facts: [
+        {
+          id: "name",
+          question: "First name",
+          answer: "Fictional",
+          scope: "global",
+          confirmed: true,
+        },
+        {
+          id: "old-motive",
+          question: motivation,
+          answer: "The old application had a workshop.",
+          scope: "global",
+          confirmed: true,
+        },
+        {
+          id: "scoped-motive",
+          question: motivation,
+          answer: "This application has a test lab.",
+          scope: page.scope,
+          confirmed: true,
+        },
+      ],
+      documents: [],
+    });
+    const migrated = await legacyRecords(empty, profile);
+    expect(
+      migrated.facts.map(({ scope, sharingConsent }) => [
+        scope.kind,
+        sharingConsent,
+      ]),
+    ).toEqual([
+      ["global", false],
+      ["never", false],
+      ["application", false],
+    ]);
+    const memory = { ...empty, ...migrated };
+    expect(
+      matchingFacts(memory, page, motivation).map(({ answer }) => answer),
+    ).toEqual(["This application has a test lab."]);
+    expect(matchingFacts(memory, other, motivation)).toEqual([]);
+    expect(matchingFacts(memory, other, "First name")).toHaveLength(1);
   });
 });
 

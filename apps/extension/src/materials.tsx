@@ -35,7 +35,7 @@ import {
   observeVoice,
   STYLE_NOTES_LIMIT,
 } from "./voice-profile";
-import { isEmploymentTitleField } from "./experience-proposals";
+import { isEmploymentExperienceField } from "./experience-proposals";
 import { WritingRevision } from "./writing-review";
 import writingSkill from "../../../skills/writing/SKILL.md?raw";
 
@@ -370,10 +370,15 @@ export function ApplicationMaterials({
       !field.sensitive &&
       !field.existingValuePresent &&
       !manual(field.label) &&
-      !isEmploymentTitleField(field) &&
+      !isEmploymentExperienceField(field) &&
       field.type === "textarea",
   );
   const selected = fields.find((field) => field.id === fieldId);
+  const words = selected?.label.match(/\b(\d{1,5})\s*[- ]?words?\b/i)?.[1];
+  const limits = {
+    characters: selected?.maxLength ?? undefined,
+    words: words ? Number(words) : undefined,
+  };
   const sampleExcerpt = memory.documents
     .find(
       (source) =>
@@ -478,11 +483,7 @@ export function ApplicationMaterials({
       throw new Error("Scan or selection changed. Prepare a fresh draft.");
     }
     assertEvidence(candidate);
-    const words = selected.label.match(/\b(\d{1,5})\s*[- ]?words?\b/i)?.[1];
-    const next = validateDraft(text, candidate, memory, {
-      characters: selected.maxLength ?? undefined,
-      words: words ? Number(words) : undefined,
-    });
+    const next = validateDraft(text, candidate, memory, limits);
     invalidateDraft?.(selected.id);
     setResult({ candidate, result: next });
     setRevisionEditor((version) => version + 1);
@@ -730,6 +731,15 @@ export function ApplicationMaterials({
           key={currentDraft.packet.field.fieldId + ":" + revisionEditor}
           packet={currentDraft.packet}
           initial={result?.evidence ?? []}
+          limits={limits}
+          validatePreview={(revision) => {
+            validateDraft(
+              JSON.stringify(revision),
+              currentDraft,
+              memory,
+              limits,
+            );
+          }}
           onEdit={() => {
             draftAttempt.current += 1;
             pending.current?.abort();

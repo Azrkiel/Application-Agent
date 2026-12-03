@@ -45,6 +45,13 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       label.textContent = "Employment job title";
       label.append(document.createElement("input"));
       form?.append(label);
+      const organization = document.createElement("label");
+      organization.textContent = "Employment organization";
+      const options = document.createElement("select");
+      options.add(new Option("Choose an organization", ""));
+      options.add(new Option("North Workshop", "north-workshop"));
+      organization.append(options);
+      form?.append(organization);
       form?.addEventListener("submit", (event) => {
         event.preventDefault();
         document.body.dataset.submitted = "yes";
@@ -155,6 +162,24 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
         .filter({ visible: true }),
     ).toContainText("Workshop Technician");
 
+    await panel.getByLabel("Document", { exact: true }).setInputFiles({
+      name: "synthetic-organization.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("North Workshop"),
+    });
+    await panel.getByRole("button", { name: "Import document" }).click();
+    await panel
+      .getByLabel("What question does it answer?")
+      .fill("Workshop organization");
+    await panel
+      .getByRole("button", { name: "Confirm for all applications" })
+      .click();
+    await panel.getByRole("button", { name: "Edit organization" }).click();
+    await panel.locator("select[name=factId]").selectOption({
+      label: "North Workshop",
+    });
+    await panel.getByRole("button", { name: "Link confirmed fact" }).click();
+
     await panel
       .getByText("Applicant interview and story bank", { exact: true })
       .click();
@@ -211,6 +236,19 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     const approveRole = role.getByRole("checkbox", {
       name: "Approve this exact answer",
     });
+    const organization = fields.locator("article").filter({
+      has: panel.getByText("Employment organization", { exact: true }),
+    });
+    const approveOrganization = organization.getByRole("checkbox", {
+      name: "Approve this exact answer",
+    });
+    await expect(organization.getByRole("blockquote")).toContainText(
+      "synthetic-organization.txt",
+    );
+    await expect(organization.getByRole("blockquote")).toContainText(
+      "North Workshop",
+    );
+    await expect(approveOrganization).not.toBeChecked();
     await expect(role).toContainText("Workshop Technician");
     await expect(role.getByRole("blockquote")).toContainText(
       "synthetic-role.txt",
@@ -343,18 +381,24 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
         }),
       })
       .last();
+    await expect(revision.locator(".revision-preview")).toHaveText(
+      "I designed a CAD bracket.",
+    );
+    await expect(revision.getByRole("status")).toContainText("5 of 150 words");
+    const validateRevision = revision.getByRole("button", {
+      name: "Validate revision and review exact text",
+    });
     await revision
       .getByRole("checkbox", { name: "I designed a CAD bracket." })
       .uncheck();
+    await expect(validateRevision).toBeDisabled();
     await expect(
       panel.getByRole("heading", { name: "Draft for review" }),
     ).toHaveCount(0);
     await revision
       .getByRole("checkbox", { name: "I designed a CAD bracket." })
       .check();
-    await revision
-      .getByRole("button", { name: "Validate revision and review exact text" })
-      .click();
+    await validateRevision.click();
 
     await panel
       .getByRole("button", { name: "Review this answer for fill" })
@@ -379,6 +423,11 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await expect(page.getByLabel("Employment job title")).toHaveValue(
       "Workshop Technician",
     );
+    const organizationControl = page.getByLabel("Employment organization");
+    await expect(organizationControl).toHaveValue("");
+    await approveOrganization.check();
+    await panel.locator("#fill").click();
+    await expect(organizationControl).toHaveValue("north-workshop");
     await expect(page.getByLabel("Full name")).toBeEmpty();
     await expect(page.getByLabel("Work authorization")).toHaveValue("");
     await expect(page.locator("body")).not.toHaveAttribute(
@@ -522,6 +571,9 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       "Workshop Technician",
     );
     await expect(second.page.getByLabel("Employment job title")).toBeEmpty();
+    await expect(second.page.getByLabel("Employment organization")).toHaveValue(
+      "",
+    );
     await expect(second.page.getByLabel("Email address")).toBeEmpty();
 
     const secondEmail = second.panel

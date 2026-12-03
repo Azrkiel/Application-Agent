@@ -157,3 +157,55 @@ The fallback launched headful Chrome for Testing `145.0.7632.6` on the same Wind
 Panel-based Chromium tests copy the production package, grant fixture-only host permission and open the side panel as an extension tab. The loopback suite used synthetic data. The manual steps and any live provider, store or deployment check remain open.
 
 Both hosted jobs passed on `bea3ab86b1ed34da1625f0ee4223a7b37b196f7b`. `gh run download 47071782028 -R Azrkiel/Application-Agent -n application-agent-chrome` supplied the inner ZIP. It passed the same root manifest and integrity checks and matched the local SHA-256. GitHub reports outer artifact SHA-256 `82e502c3586ba525f79c337f35c52b3a15f18f1012aef21b230ed67db73b8c2a`. [Hosted Actions](https://github.com/Azrkiel/Application-Agent/actions/runs/47071782028) · [Verified Chrome ZIP](https://github.com/Azrkiel/Application-Agent/actions/runs/47071782028/artifacts/15702815416)
+
+## December 3 midday continuation
+
+The Windows implementation checkout and remote started at `1f3b40380758409bf7a8c445a377ff973b15b20a`. Both hosted jobs passed there. The downloaded inner ZIP passed root MV3 and archive checks with SHA-256 `418e5bf797057f71088213e3787ad9153cd37b61c86e0eb2ca697ba914be3b3d`. Remote `main` advanced to `acde1c04709c94134eb72019d97bb0817abe4f23`, a merge with the same tree as the starting implementation revision. Both jobs passed on that merge. [Starting implementation run](https://github.com/Azrkiel/Application-Agent/actions/runs/47073201269) · [Starting Chrome ZIP](https://github.com/Azrkiel/Application-Agent/actions/runs/47073201269/artifacts/15701854762) · [Main merge run](https://github.com/Azrkiel/Application-Agent/actions/runs/47126708415)
+
+### Source and checks
+
+- **AA-010.** The starting build rejected an entire prototype profile when it contained a global employer motivation. The new migration preserves that answer with `never` reuse and local-only consent. Other explicit global and application-scoped facts keep their scope. The focused adapter and storage suite passed 16 tests. The new browser case exercises consent, restart, plaintext cleanup, encrypted backup and idempotent reimport.
+- **AA-023/031/033/035.** A synthetic `Employment organization` native select uses one eligible linked employment fact. The prior build lacked the organization source block. The resolver covers exact labels and options, current literal provenance, correction, scope, expiry, conflict and abstention. The exact confirmed-answer path remains available without a live link.
+- **AA-040/042/044.** The Greenhouse-shaped fixture switches between two browser tabs with the same URL and reloads the first document. The worker verified all four ATS fixtures with the earlier package. The Greenhouse check observes cleared approval, a fresh scan of the distinct value on the second tab and one approved write after current review. The other three platform cases continue to exercise the generic bridge.
+- **AA-052.** Revision review previews exact selected excerpts with the validator's word and UTF-16 character counts. Empty or over-limit selections disable review. The existing review action rechecks the live vault and selected evidence before accepting revised text.
+- **AA-VERIFY-001.** At `e7a6851f7f2b5607ba1560f4c814937aa347094f`, an independent offline run passed 135 functional cases across typed resolution, vault storage, writing, applicant and agent-core tests. The lookup benchmark reached 270.52 ms p95 during concurrent verification. No confirmed product issue remained. The reviewer found that the Windows archive carried CRLF in `skills/writing/SKILL.md`, which changes its embedded bytes. The canonical package uses a fresh Linux Git checkout.
+
+The final tested source was `8cd05c49dd1824869de20021b601542988ca9e3f`. The delta from `e7a6851` scopes two test assertions to the panel's status element and was independently rechecked. Product source is identical across the two revisions.
+
+| Check | Command and result |
+| --- | --- |
+| Frozen install and static checks | `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, `pnpm --filter @application-agent/contracts schema:check` passed with Node 24.21.0 and pnpm 11.25.0 on WSL Ubuntu 26.04. A fresh native Linux Git checkout also passed the frozen install. |
+| Prototype and Vitest | `pnpm test --maxWorkers=2` passed 5 prototype and 380 Vitest cases across 20 files. Since the prior 366, it adds 10 organization cases, 3 excerpt preview cases and 1 legacy motivation case. The default local attempt passed 379 cases and measured 212.80 ms p95 in its sole failure. The retry preserved the threshold. |
+| API | `uv sync --locked` and `uv run --locked pytest` passed all 108 cases on both Windows and WSL with CPython 3.12.13. |
+| Production extension and browser | `pnpm build`, `pnpm exec playwright install chromium` and `pnpm test:e2e --workers=2` passed. All 19 packaged Chromium cases passed in 49.0 s. A separate run of `pnpm test:e2e tests/e2e/ats-controls.spec.ts tests/e2e/browser-controls.spec.ts tests/e2e/frame-controls.spec.ts --workers=2` passed 13 cases in 27.1 s. The first eight-worker run timed out on Greenhouse and vault reconciliation and found an ambiguous status locator in the added migration test. The corrected test and both timed-out cases passed on rerun. The browser container used the Playwright `v1.58.2-noble` image and relocated frozen Linux dependencies. WXT reported its existing Zod annotation and large-chunk warnings. |
+| Chrome archive | `python3 scripts/package-extension.py` and ZIP integrity checks passed with seven unique relative paths and a root MV3 manifest. Checked the packaged background and side-panel entry points, required permissions, CSP and absence of mandatory host grants. A second packaging pass matched byte for byte. SHA-256 `ae4b2c23788cce9d8e5ab9a0d81fdfd9f5f853e8df0455f8779ec929691359e3`. |
+| Dependency and key checks | `pnpm audit --audit-level high --json` reported 0 high, 0 critical, 6 moderate and 1 low. The locked Python runtime audit with `pip-audit 2.10.0` reported no known vulnerabilities on WSL. Windows Application Control blocked the audit executable and module fallback on Windows. The targeted key scan found no matches in tracked code and fixtures. |
+
+### Measured release gates
+
+- The 100-control bridge scan measured **11.90 ms p95** against 1,000 ms. The 10,000-fact lookup measured **141.65 ms p95** against 200 ms. These checks used five warmups and 30 measured iterations on the Intel Core i7-11800H Windows host with 16 logical CPUs, WSL and Chromium 145.0.7632.6 in the Noble container. Scan timing excludes messaging and rendering. Lookup excludes vault decryption and provider time.
+- The benchmark observed **80/80** correct approved native writes, **20/20** protected or unapproved values unchanged, and **zero** submissions. The four ATS-shaped fixtures each observed one correct approved native write. The count covers four synthetic platform-specific samples.
+- The frozen lexical corpus achieved **20/20** top-five eligible matches. The grounding corpus accepted all 12 factual drafts, abstained in all eight expected unknown cases, and rejected all 62 adversarial responses. The role-fit suite passed 24 cases. Human entailment and live site accuracy remain open.
+
+### Windows desktop results
+
+On Windows 11 Home build `26200`, installed Chrome `158.0.8127.37`, the localhost fixture returned HTTP 200. The resumed headful Chrome for Testing `145.0.7632.6` window used a new signed-out profile and loaded the unmodified `bea3ab8` extension. Only the package's original manifest permissions applied. Windows automation returned `window id 133580 no longer belongs to Chrome; current owner is Chrome` twice. The prior window had the equivalent error with ID 4262760. The user then manually invoked the toolbar action and reported that the panel opened and Scan page reported success. Scan reads the current page into review state. Vault persistence requires a separate explicit confirmation.
+
+| Required desktop check | Observed outcome |
+| --- | --- |
+| 1. Toolbar activation, scan, second tab and reload | User-reported pass for panel activation and the scan success message. Field readback, tab switch and reload remain unobserved. |
+| 2. Encrypted vault, résumé confirmation and source revision | Skipped. Vault persistence unverified. |
+| 3. Exact approval, readback, preserved controls and no submit | Skipped. |
+| 4. Dynamic controls, SPA, frame and protected labels | Skipped. |
+| 5. Encrypted backup, wrong passphrase, copy, conflict and restart | Skipped. |
+| 6. Draft revision, interview pack and native PDF picker | Skipped. |
+| 7. Manual keyboard traversal and screen-reader announcements | Skipped. |
+| 8. Actual optional ATS permission grant and revocation | Skipped. No prompt was exercised. |
+
+The packaged Chromium fixtures use a local synthetic site and open the panel as an extension tab. Controlled fixture scans use a loopback-only test grant. Live ATS, billable provider, manual accessibility, and distribution gates remain open.
+
+### Hosted verification
+
+Both the `extension` and `api` jobs passed on the fast-forwarded `8cd05c49dd1824869de20021b601542988ca9e3f` source revision. `gh run download 47167603915 -R Azrkiel/Application-Agent -n application-agent-chrome` supplied the inner ZIP. The root manifest and all seven entries validated, and its SHA-256 matched the repeatable local package. GitHub reports outer artifact digest `c3cc849471980add072a6796d9cc5bd34291131dc3f630bb87104712e78a1340`. [Exact hosted run](https://github.com/Azrkiel/Application-Agent/actions/runs/47167603915) · [Verified Chrome ZIP](https://github.com/Azrkiel/Application-Agent/actions/runs/47167603915/artifacts/15756058822)
+
+Both jobs also passed at evidence revision `2073b8fe8b4800c2772f675a10ce3f1ff10731e2`. Its separately downloaded Chrome ZIP had the same verified inner SHA-256. [Evidence revision run](https://github.com/Azrkiel/Application-Agent/actions/runs/47168217022) · [Matching Chrome ZIP](https://github.com/Azrkiel/Application-Agent/actions/runs/47168217022/artifacts/15757437932)
