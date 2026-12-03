@@ -189,21 +189,23 @@ The final tested source was `8cd05c49dd1824869de20021b601542988ca9e3f`. The delt
 
 ### Windows desktop results
 
-On Windows 11 Home build `26200`, installed Chrome `158.0.8127.37`, the localhost fixture returned HTTP 200. The resumed headful Chrome for Testing `145.0.7632.6` window used a new signed-out profile and loaded the unmodified `bea3ab8` extension. Only the package's original manifest permissions applied. Windows automation returned `window id 133580 no longer belongs to Chrome; current owner is Chrome` twice. Manual toolbar activation was requested. The prior window had the equivalent error with ID 4262760.
+On Windows 11 Home build `26200`, installed Chrome `158.0.8127.37`, the localhost fixture returned HTTP 200. The resumed headful Chrome for Testing `145.0.7632.6` window used a new signed-out profile and loaded the unmodified `bea3ab8` extension. Only the package's original manifest permissions applied. Windows automation returned `window id 133580 no longer belongs to Chrome; current owner is Chrome` twice. The prior window had the equivalent error with ID 4262760. The user then manually invoked the toolbar action and reported that the panel opened and Scan page reported success. Scan reads the current page into review state. Vault persistence requires a separate explicit confirmation.
 
 | Required desktop check | Observed outcome |
 | --- | --- |
-| 1. Toolbar activation, scan, second tab and reload | Automation failed to bind the isolated window. Toolbar and downstream application behavior skipped. |
-| 2. Encrypted vault, résumé confirmation and source revision | Skipped pending manual toolbar activation. |
-| 3. Exact approval, readback, preserved controls and no submit | Skipped pending manual toolbar activation. |
-| 4. Dynamic controls, SPA, frame and protected labels | Skipped pending manual toolbar activation. |
-| 5. Encrypted backup, wrong passphrase, copy, conflict and restart | Skipped pending manual toolbar activation. |
-| 6. Draft revision, interview pack and native PDF picker | Skipped pending manual toolbar activation. |
-| 7. Manual keyboard traversal and screen-reader announcements | Skipped pending manual toolbar activation. |
-| 8. Actual optional ATS permission grant and revocation | Skipped. The prompt was unavailable because the toolbar could not be exercised. |
+| 1. Toolbar activation, scan, second tab and reload | User-reported pass for panel activation and the scan success message. Field readback, tab switch and reload remain unobserved. |
+| 2. Encrypted vault, résumé confirmation and source revision | Skipped. Vault persistence unverified. |
+| 3. Exact approval, readback, preserved controls and no submit | Skipped. |
+| 4. Dynamic controls, SPA, frame and protected labels | Skipped. |
+| 5. Encrypted backup, wrong passphrase, copy, conflict and restart | Skipped. |
+| 6. Draft revision, interview pack and native PDF picker | Skipped. |
+| 7. Manual keyboard traversal and screen-reader announcements | Skipped. |
+| 8. Actual optional ATS permission grant and revocation | Skipped. No prompt was exercised. |
 
 The packaged Chromium fixtures use a local synthetic site and open the panel as an extension tab. Controlled fixture scans use a loopback-only test grant. Live ATS, billable provider, manual accessibility, and distribution gates remain open.
 
 ### Hosted verification
 
 Both the `extension` and `api` jobs passed on the fast-forwarded `8cd05c49dd1824869de20021b601542988ca9e3f` source revision. `gh run download 47167603915 -R Azrkiel/Application-Agent -n application-agent-chrome` supplied the inner ZIP. The root manifest and all seven entries validated, and its SHA-256 matched the repeatable local package. GitHub reports outer artifact digest `c3cc849471980add072a6796d9cc5bd34291131dc3f630bb87104712e78a1340`. [Exact hosted run](https://github.com/Azrkiel/Application-Agent/actions/runs/47167603915) · [Verified Chrome ZIP](https://github.com/Azrkiel/Application-Agent/actions/runs/47167603915/artifacts/15756058822)
+
+Both jobs also passed at evidence revision `2073b8fe8b4800c2772f675a10ce3f1ff10731e2`. Its separately downloaded Chrome ZIP had the same verified inner SHA-256. [Evidence revision run](https://github.com/Azrkiel/Application-Agent/actions/runs/47168217022) · [Matching Chrome ZIP](https://github.com/Azrkiel/Application-Agent/actions/runs/47168217022/artifacts/15757437932)

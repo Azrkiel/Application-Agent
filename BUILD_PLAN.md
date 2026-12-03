@@ -98,7 +98,7 @@ Exit: multi-user production readiness independently assessed.
 
 - AA-010. A prototype profile containing a legacy global employer motivation now migrates with that answer local and ineligible for reuse. The packaged migration test passed consent, plaintext cleanup, restart and idempotent reimport. Broader schema upgrades and repository interface coverage remain open.
 - AA-023/031/033/035. Exact `Employment organization` review uses linked current provenance and requires explicit approval before filling a native select. Broader typed fields, clarification and review remain open.
-- AA-040/042/044. Packaged Greenhouse fixture coverage now includes full same-URL reload and a second same-URL tab. Native toolbar grants, worker restart, ATS-specific routing and authorized live smoke tests remain open.
+- AA-040/042/044. Packaged Greenhouse fixture coverage now includes full same-URL reload and a second same-URL tab. The user opened the Windows side panel from the toolbar and reported scan success. Desktop reload and tab isolation, worker restart, ATS-specific routing and authorized live smoke tests remain open.
 - AA-052. The exact excerpt preview uses the existing validator and displays both counts. Broader supported composition and human voice review remain open.
 - AA-070/072–075. The measured synthetic gates passed under the documented test conditions. Desktop permission, native picker, full accessibility, per-platform/live coverage and distribution remain open.
 
