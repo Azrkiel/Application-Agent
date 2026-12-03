@@ -47,28 +47,29 @@ export function wordCount(text: string) {
   ].filter(({ isWordLike }) => isWordLike).length;
 }
 
+const stopWords = new Set([
+  "your",
+  "about",
+  "with",
+  "what",
+  "when",
+  "which",
+  "that",
+  "this",
+  "describe",
+  "explain",
+  "please",
+  "give",
+  "example",
+  "from",
+  "have",
+  "tell",
+]);
+
 function words(text: string) {
-  const stop = new Set([
-    "your",
-    "about",
-    "with",
-    "what",
-    "when",
-    "which",
-    "that",
-    "this",
-    "describe",
-    "explain",
-    "please",
-    "give",
-    "example",
-    "from",
-    "have",
-    "tell",
-  ]);
   return new Set(
     (text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(
-      (word) => !stop.has(word),
+      (word) => !stopWords.has(word),
     ),
   );
 }
