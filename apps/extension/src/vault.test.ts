@@ -104,8 +104,12 @@ describe("encrypted memory scope adapter", () => {
   });
 });
 
-it("requires application-bound reuse for motivation answers", async () => {
-  const question = "Why are you interested in this employer?";
+it.each([
+  "Why are you interested in this employer?",
+  "What drew you to this role?",
+  "What attracted you to our organization?",
+  "Why_company",
+])("requires application-bound reuse for %s", async (question) => {
   const page = await scan("https://jobs.lever.co/alpha/apply?job=one");
   const other = await scan("https://jobs.lever.co/alpha/apply?job=two");
   expect(() =>

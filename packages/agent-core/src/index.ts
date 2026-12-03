@@ -75,7 +75,12 @@ function words(text: string) {
 }
 
 export function isApplicationMotivation(label: string) {
-  return /\b(?:why|interest(?:ed)?|motivat\w*|aspir\w*)\b/i.test(label);
+  const normalized = label
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[^\p{L}\p{N}]+/gu, " ");
+  return /\b(?:why|interest(?:ed)?|motivat\w*|aspir\w*|(?:drew|draws|attracts?|attracted) you to|appeals? to you|excit(?:es|ed) you about|prompted you to apply|reasons? for applying)\b/i.test(
+    normalized,
+  );
 }
 
 export function isApplicationScoped(scope: { kind: string }) {
