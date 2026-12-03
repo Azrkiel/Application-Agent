@@ -20,7 +20,7 @@ Exit: installable scaffold, typed contracts, reproducible CI.
 - [ ] AA-011 Build onboarding wizard for contact, education, employment, projects, research, leadership, achievements, skills, preferences and availability; optional skip. No inferred values. AC: resume later, clear incomplete states, edit/delete.
 - [ ] AA-012 Fact editor and source viewer with per-claim evidence excerpt, status, scope, date, sensitivity, sharing consent, expiry, supersedes. AC: conflicting facts prevent reuse; correction invalidates downstream approval.
 - [x] AA-013 Story bank (situation, task, action, result, exact role, metric, supporting facts), completeness view and direct follow-up. AC: missing result stays missing; no inferred role.
-- [ ] AA-014 Export/import versioned encrypted backup, schema/size validation, preview/merge conflict resolution, delete all with confirmation. AC: encrypted roundtrip; corrupted/wrong-password backup fails safely.
+- [x] AA-014 Export/import versioned encrypted backup, schema/size validation, preview/merge conflict resolution, delete all with confirmation. AC: encrypted roundtrip; corrupted/wrong-password backup fails safely.
 - [x] AA-015 Capture confirmed manual answers through extension UI, distinguish global/employer/job/question/never reuse, explicit consent; never keylog. AC: second application retrieves approved global fact, job answer never leaks to other job.
 Exit: searchable, editable, persistent evidence store; applicant can inspect every fact.
 
@@ -45,10 +45,10 @@ Exit: end-to-end synthetic app generates grounded answers and learns approved fa
 - [ ] AA-040 MV3 background and side panel; typed message protocol, activeTab/scripting minimum permissions, session keyed by tab+frame+document+job, navigation invalidation. AC: tab switches and service worker restarts do not leak answers.
 - [ ] AA-041 Generic scan for input, textarea, select, radio/checkbox groups, contenteditable, ARIA combobox; accessible label hierarchy, required/options/pattern/min/max/maxLength, existing values, visible enabled only. AC: synthetic accessible and malformed forms; hidden/honeypot excluded.
 - [ ] AA-042 Safe filler with element re-resolution and fingerprint, native setters, input/change/blur, option mapping, post-fill verification; never overwrite existing without separate consent. AC: stale/moved element fails closed, React controlled inputs updated, no submit event.
-- [ ] AA-043 MutationObserver debounced rescans, SPA transitions and multi-step application state; explicit user-permitted origins only. AC: new fields appear without losing approvals; changed fields need review.
+- [x] AA-043 MutationObserver debounced rescans, SPA transitions and multi-step application state; explicit user-permitted origins only. AC: new fields appear without losing approvals; changed fields need review.
 - [ ] AA-044 ATS adapter interface and Greenhouse/Lever fixtures, then Ashby, then Workday. AC: platform fixtures and authorized live smoke tests for each adapter; unsupported widgets clearly manual.
-- [ ] AA-045 Frame/shadow DOM handling where permissions allow, unsupported cross-origin frames and closed roots manual; file upload via user-selected generated document, no bypass. AC: fixture coverage and no unintended origin writes.
-- [ ] AA-046 Optional application detection and notification on opt-in ATS origins; no scanning unrelated browsing, no background submission. AC: disabling removes listeners/permissions.
+- [x] AA-045 Frame/shadow DOM handling where permissions allow, unsupported cross-origin frames and closed roots manual; file upload via user-selected generated document, no bypass. AC: fixture coverage and no unintended origin writes.
+- [x] AA-046 Optional application detection and notification on opt-in ATS origins; no scanning unrelated browsing, no background submission. AC: disabling removes listeners/permissions.
 Exit: real authorized applications reviewed and populated safely.
 
 ## M5 — Writing agent (depends M2–M3)
@@ -62,7 +62,7 @@ Exit: applicant recognizes voice; every autobiographical assertion supported.
 ## M6 — Tailored résumé and interview readiness (depends M2–M5)
 - [x] AA-060 Role-fit map: top needs ranked and mapped to verified, confirm, interview-prep evidence, no evidence. One question at a time; await confirmation before final tailoring. AC: no-evidence explicit, no invented workaround.
 - [x] AA-061 Bullet selection/rewrite: target 5–6 supported bullets (fewer when evidence insufficient), list unchanged bullets, preserve roles/dates/metrics/ownership. AC: diff and claim IDs per changed bullet; original immutable.
-- [ ] AA-062 Interview pack: three supported strengths if available, up to two gap-prep plans with short answer outlines, two or three supported stories or labeled incomplete. AC: no invented missing context; no false completed stories.
+- [x] AA-062 Interview pack: three supported strengths if available, up to two gap-prep plans with short answer outlines, two or three supported stories or labeled incomplete. AC: no invented missing context; no false completed stories.
 - [x] AA-063 Output one document in five sections: Tailored Resume, Keep Unchanged, Role-Fit Map, Interview Readiness Pack, Final Accuracy Check; separate ATS résumé-only artifact. AC: export blocked while unresolved required confirmations; explicit gaps can remain as no evidence.
 - [x] AA-064 Template rendering for PDF and DOCX with selectable text, standard headings, consistent dates, no tables for core resume layout; page fit, preview, text extraction comparison and versioned export. AC: synthetic resume renders and matches approved text; no unsupported keyword stuffing.
 Exit: finished reviewable pack and valid resume files.
