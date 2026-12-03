@@ -74,6 +74,14 @@ function words(text: string) {
   );
 }
 
+export function isApplicationMotivation(label: string) {
+  return /\b(?:why|interest(?:ed)?|motivat\w*|aspir\w*)\b/i.test(label);
+}
+
+export function isApplicationScoped(scope: { kind: string }) {
+  return scope.kind === "application" || scope.kind === "question";
+}
+
 type DraftField = DraftPacket["field"];
 type DraftRules = {
   sharing: "local" | "outbound";
@@ -91,9 +99,13 @@ export function prepareDraft(
   if (!rules.assistanceAllowed)
     throw new Error("Drafting is disabled for this application.");
   const query = words(field.label);
-  const needsOwnReason =
-    /\b(?:why|interest(?:ed)?|motivat\w*|aspir\w*)\b/i.test(field.label);
-  const allowed = eligibleFacts(memory, context);
+  const needsOwnReason = isApplicationMotivation(field.label);
+  const allowed = eligibleFacts(memory, context).filter((fact) =>
+    needsOwnReason
+      ? fact.canonicalKey === rules.canonicalKey &&
+        isApplicationScoped(fact.scope)
+      : !isApplicationMotivation(fact.canonicalKey),
+  );
   const values = new Map<string, Set<string>>();
   for (const fact of allowed) {
     const key = fact.canonicalKey + ":" + (fact.entityId ?? "");
@@ -105,7 +117,6 @@ export function prepareDraft(
   const evidence = allowed
     .filter(
       (fact) =>
-        (!needsOwnReason || fact.canonicalKey === rules.canonicalKey) &&
         (rules.sharing === "local" || fact.sharingConsent) &&
         values.get(fact.canonicalKey + ":" + (fact.entityId ?? ""))?.size === 1,
     )

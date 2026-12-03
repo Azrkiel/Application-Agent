@@ -98,3 +98,37 @@ it("abstains from motivation answers without a confirmed answer for that questio
     evidence: [],
   });
 });
+
+it("keeps a confirmed motive scoped to this exact application and prompt", () => {
+  const label = "Why are you interested in this role?";
+  const canonicalKey = "why are you interested in this role";
+  const application = crypto.randomUUID();
+  const legacyGlobal = { ...confirmed, canonicalKey };
+  const scoped: Fact = {
+    ...legacyGlobal,
+    id: crypto.randomUUID(),
+    scope: { kind: "application", id: application },
+    value: {
+      kind: "text",
+      value: "I am interested in this role for its CAD work.",
+    },
+  };
+  const facts = [legacyGlobal, scoped];
+  const getEvidence = (scope: string, prompt = label) =>
+    prepareDraft(
+      { ...memory, facts },
+      { application: scope },
+      { ...field, label: prompt },
+      { ...rules, canonicalKey },
+    ).packet.evidence;
+  expect(getEvidence(application)).toEqual([
+    expect.objectContaining({
+      factId: scoped.id,
+      quote: "I am interested in this role for its CAD work.",
+    }),
+  ]);
+  expect(getEvidence(crypto.randomUUID())).toEqual([]);
+  expect(
+    getEvidence(application, "Describe your experience with CAD work."),
+  ).toEqual([]);
+});

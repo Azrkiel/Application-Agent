@@ -15,6 +15,7 @@ import {
   apiProvider,
   formatValue,
   handoffPrompt,
+  isApplicationMotivation,
   offlineProvider,
   prepareDraft,
   validateDraft,
@@ -176,6 +177,12 @@ export function CandidateSources({
     ) {
       setStatus(
         "Use an ordinary question and answer. Protected information stays manual.",
+      );
+      return;
+    }
+    if (isApplicationMotivation(question)) {
+      setStatus(
+        "Confirm motivation answers directly for the current application.",
       );
       return;
     }
@@ -1049,7 +1056,7 @@ export function ResumeMaterials({
   }
 
   return (
-    <details>
+    <details id="resume-materials">
       <summary>Tailor and export a résumé</summary>
       <label>
         Original résumé{" "}

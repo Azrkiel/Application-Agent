@@ -14,6 +14,10 @@ import {
   type Memory,
   type ReconciliationDifference,
 } from "@application-agent/memory";
+import {
+  isApplicationMotivation,
+  isApplicationScoped,
+} from "@application-agent/agent-core";
 import { key, manual, type Profile, type SourceKind } from "./core";
 import { applicationScope, type PageScan } from "./page-client";
 
@@ -558,6 +562,15 @@ export function factRecord(
   if (!question.trim() || !answer.trim() || manual(question)) {
     throw Error("Missing or manual-only fact.");
   }
+  if (
+    isApplicationMotivation(question) &&
+    scope.kind !== "never" &&
+    !isApplicationScoped(scope)
+  ) {
+    throw Error(
+      "Save motivation answers for this application or question only.",
+    );
+  }
   const time = new Date().toISOString();
   return {
     schemaVersion: 1,
@@ -586,7 +599,12 @@ export function matchingFacts(
   return eligibleFacts(memory, lookup(page, question)).flatMap((fact) =>
     fact.state === "confirmed" &&
     fact.value.kind === "text" &&
-    !manual(fact.canonicalKey)
+    !manual(fact.canonicalKey) &&
+    (!(
+      isApplicationMotivation(fact.canonicalKey) ||
+      isApplicationMotivation(question)
+    ) ||
+      isApplicationScoped(fact.scope))
       ? [
           {
             id: fact.id,

@@ -1,4 +1,8 @@
 import { useState, type FormEvent } from "react";
+import {
+  isApplicationMotivation,
+  isApplicationScoped,
+} from "@application-agent/agent-core";
 import type { Fact, Scope } from "@application-agent/contracts";
 import type { Memory } from "@application-agent/memory";
 import { manual } from "./core";
@@ -19,6 +23,15 @@ export function reviseFactScope(draft: Memory, reviewed: Fact, scope: Scope) {
     manual(current.canonicalKey)
   ) {
     throw Error("This confirmed fact changed. Review it before editing reuse.");
+  }
+  if (
+    isApplicationMotivation(current.canonicalKey) &&
+    scope.kind !== "never" &&
+    !isApplicationScoped(scope)
+  ) {
+    throw Error(
+      "Save motivation answers for this application or question only.",
+    );
   }
   draft.facts[index] = {
     ...current,
@@ -51,6 +64,7 @@ export function FactReuseEditor({
     return null;
 
   const context = lookup(page, fact.canonicalKey);
+  const applicationOnly = isApplicationMotivation(fact.canonicalKey);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -86,8 +100,8 @@ export function FactReuseEditor({
         >
           <option value="keep">Keep saved scope</option>
           <option value="never">Never reuse</option>
-          <option value="global">All applications</option>
-          {context.employer && (
+          {!applicationOnly && <option value="global">All applications</option>}
+          {!applicationOnly && context.employer && (
             <option value="employer">Current employer only</option>
           )}
           {context.application && (

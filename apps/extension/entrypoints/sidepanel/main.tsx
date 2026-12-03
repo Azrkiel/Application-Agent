@@ -588,6 +588,28 @@ function UnlockedPanel({
                 <small>
                   {proposal.status} — {proposal.reason}
                 </small>
+                {field.type === "file" && (
+                  <p>Choose your file directly in the application.</p>
+                )}
+                {field.type === "file" &&
+                  /\b(?:resume|cv)\b/i.test(
+                    field.label.normalize("NFD").replace(/\p{M}/gu, ""),
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const materials =
+                          document.querySelector<HTMLDetailsElement>(
+                            "#resume-materials",
+                          );
+                        if (!materials) return;
+                        materials.open = true;
+                        materials.querySelector("summary")?.focus();
+                      }}
+                    >
+                      Open résumé export
+                    </button>
+                  )}
                 {(proposal.status === "verified" ||
                   proposal.status === "draft") && (
                   <>
@@ -655,6 +677,7 @@ function UnlockedPanel({
                       onDelete={deleteFact}
                     />
                     <FactReuseEditor
+                      key={applicationSessionKey(page)}
                       fact={fact}
                       page={page}
                       update={update}
