@@ -52,3 +52,5 @@ The lifecycle fixture uses a copy of the build with permission limited to a loca
 | Distribution and measurement | Verify hosted CI for the published head, audit all dependencies for the release, measure browser fill and timing on wider fixtures, complete manual security and accessibility review, and obtain authorization for any store listing or public deployment. |
 
 Use the documented development build and synthetic fixtures for further testing. The checkboxes in the ledger track individual acceptance, while the milestones depend on all their exit criteria.
+
+The locked Python runtime dependency list was audited with `pip-audit 2.10.0`. It reported no known vulnerabilities. A targeted secret pattern scan of tracked source found no matching keys or tokens.
