@@ -374,3 +374,30 @@ test("incremental scans retain only unchanged field IDs", async ({ page }) => {
   await expect(page.locator("#changed")).toBeEmpty();
   await expect(page.locator("#new")).toBeEmpty();
 });
+
+test("an intervening edit retires the exact field even when its value is cleared", async ({
+  page,
+}) => {
+  const scan = await openFixture(
+    page,
+    "<label>Email<input type=email></label><label>Name<input></label>",
+  );
+  const [email, name] = scan.fields;
+  await page.evaluate(() => {
+    const input = document.querySelector("input");
+    if (!input) throw Error("Missing fixture input.");
+    input.value = "typed@example.test";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.value = "";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(
+    await fill(page, scan.scanId, email.id, "stale@example.test"),
+  ).toMatchObject({ ok: false });
+  const refreshed = await page.evaluate(() =>
+    globalThis.applicationAgentStarter?.scan(),
+  );
+  expect(refreshed?.fields[0].id).not.toBe(email.id);
+  expect(refreshed?.fields[1].id).toBe(name.id);
+  await expect(page.getByLabel("Email")).toBeEmpty();
+});

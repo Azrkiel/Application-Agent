@@ -53,6 +53,16 @@ const stateAttributes = [
   "list",
 ];
 
+const controlAttributes = new Set([
+  ...stateAttributes,
+  "value",
+  "checked",
+  "disabled",
+  "readonly",
+  "placeholder",
+  "title",
+]);
+
 const clean = (text: string) => text.replace(/\s+/g, " ").trim();
 const isNative = (element: Candidate): element is NativeControl =>
   element instanceof HTMLInputElement ||
@@ -306,11 +316,8 @@ function snapshot(element: Candidate, id: string): Row | null {
   };
   const fingerprint = JSON.stringify([
     field,
-    pathOf(anchor),
     members.map((member) => [
-      pathOf(member),
       stateAttributes.map((attribute) => member.getAttribute(attribute)),
-      isNative(member) && member.form ? pathOf(member.form) : null,
       member instanceof HTMLInputElement && choice ? member.value : null,
     ]),
   ]);
@@ -394,21 +401,33 @@ function sameRow(row: Row, current: Row) {
   );
 }
 
-function createBridge(): PageBridge & {
-  isDirty(expectedScanId: string): boolean;
-} {
+function createBridge(): PageBridge {
   let scanId = "";
+  let sessionId = "";
   let scannedUrl = "";
   let rows = new Map<string, Row>();
-  let dirty = false;
+  let memberIds = new Map<Node, string>();
+  let pendingChange: { first: number; latest: number } | undefined;
+  let navigated = false;
   const retired = new Set<string>();
+
+  function markChanged() {
+    const now = performance.now();
+    pendingChange = { first: pendingChange?.first ?? now, latest: now };
+  }
 
   function collectChanges(records: MutationRecord[]) {
     if (!records.length) return;
-    dirty = true;
+    markChanged();
     const removed = new Set(
       records.flatMap((record) => Array.from(record.removedNodes)),
     );
+    for (const record of records) {
+      if (!record.attributeName || !controlAttributes.has(record.attributeName))
+        continue;
+      const id = memberIds.get(record.target);
+      if (id) retired.add(id);
+    }
     if (!removed.size) return;
     for (const [id, row] of rows) {
       if (
@@ -428,17 +447,31 @@ function createBridge(): PageBridge & {
       childList: true,
       characterData: true,
     });
-  const recordInput = () => {
-    dirty = true;
+  const recordInput = (event: Event) => {
+    markChanged();
+    for (const node of event.composedPath()) {
+      if (!(node instanceof Node)) continue;
+      const id = memberIds.get(node);
+      if (id) retired.add(id);
+    }
   };
   document.addEventListener("input", recordInput, true);
   document.addEventListener("change", recordInput, true);
+  const recordNavigation = () => {
+    navigated = true;
+    markChanged();
+  };
+  const navigation = (window as Window & { navigation?: EventTarget })
+    .navigation;
+  navigation?.addEventListener("currententrychange", recordNavigation);
+  window.addEventListener("pagehide", recordNavigation);
 
   return {
     scan() {
       collectChanges(observer.takeRecords());
       observer.disconnect();
-      const samePage = scannedUrl === location.href;
+      const samePage = !navigated && scannedUrl === location.href;
+      if (!samePage) sessionId = crypto.randomUUID();
       const previous = new Map(
         samePage
           ? Array.from(rows.values(), (row) => [row.elements[0], row] as const)
@@ -458,20 +491,41 @@ function createBridge(): PageBridge & {
         next.set(row.field.id, row);
       }
       rows = next;
-      dirty = false;
+      memberIds = new Map(
+        Array.from(rows.values()).flatMap(({ elements, field }) =>
+          elements.map((element) => [element, field.id] as const),
+        ),
+      );
+      pendingChange = undefined;
+      navigated = false;
       retired.clear();
       return {
         scanId,
+        sessionId,
         url: scannedUrl,
         fields: Array.from(rows.values(), (row) => row.field),
       };
     },
-    isDirty(expectedScanId) {
+    isCurrent(expectedScanId) {
+      return (
+        expectedScanId === scanId && !navigated && location.href === scannedUrl
+      );
+    },
+    isDirty(expectedScanId, settleMs = 0) {
       collectChanges(observer.takeRecords());
-      return expectedScanId !== scanId || dirty || location.href !== scannedUrl;
+      const now = performance.now();
+      return (
+        expectedScanId !== scanId ||
+        location.href !== scannedUrl ||
+        Boolean(
+          pendingChange &&
+          (now - pendingChange.latest >= settleMs ||
+            now - pendingChange.first >= 1500),
+        )
+      );
     },
     fill(expectedId, fieldId, value) {
-      if (expectedId !== scanId || location.href !== scannedUrl) {
+      if (expectedId !== scanId || navigated || location.href !== scannedUrl) {
         return { ok: false, reason: "Stale scan" };
       }
       collectChanges(observer.takeRecords());

@@ -67,23 +67,80 @@ test("loads the unpacked extension and scans the synthetic application", async (
       .getByRole("checkbox", { name: /Approve this exact answer/ })
       .check();
     if (!prototype) {
+      const fields = panel.locator("#fields");
+      const approval = panel.getByRole("checkbox", {
+        name: /Approve this exact answer/,
+      });
+      const pendingPageAnswer = page.getByLabel("Phone number");
+      await pendingPageAnswer.fill("Typed by applicant");
+      const pendingClarification = panel.getByLabel("Confirmed answer", {
+        exact: true,
+      });
+      await pendingClarification.fill("Pending clarification");
       await page.evaluate(() => {
+        const form = document.querySelector("form");
+        if (!form) throw Error("Missing fixture form.");
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          form.dataset.submitted = "true";
+        });
         const label = document.createElement("label");
         label.textContent = "New application question";
         label.append(document.createElement("input"));
-        document.querySelector("form")?.append(label);
+        form.prepend(label);
+        form.querySelector("input[type=url]")?.closest("label")?.remove();
       });
-      await expect(
-        panel.getByText("Application fields changed. Scan to refresh."),
-      ).toBeVisible();
-      await panel.locator("#scan").click();
-      await expect(panel.locator("#fields")).toContainText(
-        "New application question",
-      );
-      await expect(
-        panel.getByRole("checkbox", { name: /Approve this exact answer/ }),
-      ).toBeChecked();
+      await expect(fields).toContainText("New application question");
+      await expect(fields).not.toContainText("GitHub URL");
+      await expect(approval).toBeChecked();
+      await expect(pendingClarification).toHaveValue("Pending clarification");
+      await expect(pendingPageAnswer).toHaveValue("Typed by applicant");
       await expect(page.getByLabel("New application question")).toBeEmpty();
+      await expect(email).toBeEmpty();
+
+      await page.evaluate(() => {
+        const input = document.querySelector("input[type=email]");
+        input?.replaceWith(input.cloneNode());
+      });
+      await expect(approval).not.toBeChecked();
+      await expect(panel.locator("#fill")).toBeDisabled();
+      await approval.check();
+
+      await page.evaluate(() => {
+        history.pushState({}, "", "?step=2");
+        document
+          .querySelector("form")
+          ?.insertAdjacentHTML(
+            "beforeend",
+            "<label>Next step question <input></label>",
+          );
+      });
+      await expect(fields).toContainText("Next step question");
+      await expect(approval).not.toBeChecked();
+      await expect(panel.locator("#fill")).toBeDisabled();
+      await expect(email).toBeEmpty();
+      await expect(pendingPageAnswer).toHaveValue("Typed by applicant");
+      await expect(page.locator("form")).not.toHaveAttribute(
+        "data-submitted",
+        "true",
+      );
+      await approval.check();
+
+      // Even a route round trip completed before the next poll invalidates review.
+      await page.evaluate(() => {
+        history.pushState({}, "", "?step=3");
+        history.replaceState({}, "", "?step=2");
+        document
+          .querySelector("form")
+          ?.insertAdjacentHTML(
+            "beforeend",
+            "<label>Route round trip question <input></label>",
+          );
+      });
+      await expect(fields).toContainText("Route round trip question");
+      await expect(approval).not.toBeChecked();
+      await expect(email).toBeEmpty();
+      await approval.check();
     }
     await panel.locator("#fill").click();
     await expect(email).toHaveValue("synthetic@example.test");

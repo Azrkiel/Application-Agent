@@ -1,7 +1,7 @@
 import { ExperienceLibrary } from "../../src/experience";
 import { ApplicationDetection } from "../../src/detection";
 import { ApplicantInterview } from "../../src/applicant";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import type { Fact } from "@application-agent/contracts";
 import {
@@ -18,8 +18,10 @@ import {
   type Proposal,
 } from "../../src/core";
 import {
+  applicationSessionKey,
   assertCurrentPage,
   fillApproved,
+  isSameApplicationSession,
   scanPage,
   scanHasChanges,
   type PageScan,
@@ -185,7 +187,14 @@ function UnlockedPanel({
   const [status, setStatus] = useState("Open an application and click Scan.");
   const [busy, setBusy] = useState(false);
   const [legacy, setLegacy] = useState(false);
-  const [formChanged, setFormChanged] = useState(false);
+  const pageRef = useRef<PageScan | null>(null);
+  const operation = useRef(false);
+  const activation = useRef(0);
+
+  function changePage(next: PageScan | null) {
+    pageRef.current = next;
+    setPage(next);
+  }
 
   useEffect(() => {
     void chrome.storage.local
@@ -195,65 +204,70 @@ function UnlockedPanel({
   }, []);
 
   useEffect(() => {
-    if (!page) return;
-    function invalidate() {
-      setPage(null);
-      setFormChanged(false);
+    function clearReview() {
       setApproved(new Map());
       setDrafts(new Map());
       setSkipped(new Set());
+    }
+    function invalidate() {
+      changePage(null);
+      clearReview();
       setStatus("Application changed. Scan the current page.");
     }
     const activated: Parameters<
       typeof chrome.tabs.onActivated.addListener
     >[0] = ({ tabId }) => {
-      if (tabId !== page.tabId) invalidate();
+      activation.current++;
+      if (pageRef.current && tabId !== pageRef.current.tabId) invalidate();
     };
     const updated: Parameters<typeof chrome.tabs.onUpdated.addListener>[0] = (
       tabId,
       info,
     ) => {
-      if (
-        tabId === page.tabId &&
-        (info.status === "loading" || (info.url && info.url !== page.url))
-      )
-        invalidate();
+      const current = pageRef.current;
+      if (current?.tabId !== tabId) return;
+      // Chrome can report loading for both a same-document transition and a
+      // frame reload. The refresh verifies the top document before scanning.
+      if (info.url && info.url !== current.url) clearReview();
     };
     const removed: Parameters<typeof chrome.tabs.onRemoved.addListener>[0] = (
       tabId,
     ) => {
-      if (tabId === page.tabId) invalidate();
+      if (tabId === pageRef.current?.tabId) invalidate();
     };
     chrome.tabs.onActivated.addListener(activated);
     chrome.tabs.onUpdated.addListener(updated);
     chrome.tabs.onRemoved.addListener(removed);
     return () => {
+      pageRef.current = null;
       chrome.tabs.onActivated.removeListener(activated);
       chrome.tabs.onUpdated.removeListener(updated);
       chrome.tabs.onRemoved.removeListener(removed);
     };
-  }, [page]);
+  }, []);
 
   useEffect(() => {
-    if (!page || busy || formChanged) return;
+    if (!page || busy) return;
     let closed = false;
     let pending = false;
     const timer = window.setInterval(() => {
-      if (pending) return;
+      if (pending || operation.current) return;
       pending = true;
       void scanHasChanges(page)
         .then((changed) => {
-          if (!closed && changed) setFormChanged(true);
+          if (!closed && changed && pageRef.current === page)
+            return run(() => refreshPage(page, true));
         })
         .finally(() => {
           pending = false;
         });
-    }, 1200);
+    }, 500);
     return () => {
       closed = true;
       window.clearInterval(timer);
     };
-  }, [page, busy, formChanged]);
+    // run and refreshPage read only the page supplied here and live refs.
+  }, [page, busy]);
 
   const proposals = (page?.fields ?? []).map((field) => {
     const deterministic = resolve(
@@ -300,6 +314,8 @@ function UnlockedPanel({
   }
 
   async function run<T>(action: () => Promise<T>) {
+    if (operation.current) return;
+    operation.current = true;
     setBusy(true);
     try {
       return await action();
@@ -309,11 +325,61 @@ function UnlockedPanel({
       if (error instanceof MemoryConflict) {
         // Keep the actionable error visible and prevent further writes from
         // this stale session until the user locks and unlocks it again.
-        setPage(null);
+        changePage(null);
       }
     } finally {
+      operation.current = false;
       setBusy(false);
     }
+  }
+
+  async function refreshPage(previous: PageScan | null, automatic = false) {
+    const expectedActivation = activation.current;
+    let scanned;
+    try {
+      scanned = await scanPage(automatic ? (previous ?? undefined) : undefined);
+    } catch (error) {
+      if (!automatic) throw error;
+      if (pageRef.current === previous) {
+        changePage(null);
+        setSkipped(new Set());
+        setStatus("Application changed. Scan the current page.");
+      }
+      invalidateReview();
+      return;
+    }
+    if (
+      expectedActivation !== activation.current ||
+      pageRef.current !== previous
+    )
+      return;
+    const sameSession = isSameApplicationSession(previous, scanned);
+    if (sameSession) {
+      const ids = new Set(scanned.fields.map(({ id }) => id));
+      setApproved(
+        (current) => new Map([...current].filter(([id]) => ids.has(id))),
+      );
+      setSkipped(
+        (current) => new Set([...current].filter((id) => ids.has(id))),
+      );
+      setDrafts(
+        (current) =>
+          new Map(
+            [...current]
+              .filter(
+                ([id, draft]) =>
+                  ids.has(id) && draft.scanId === previous.scanId,
+              )
+              .map(([id, draft]) => [id, { ...draft, scanId: scanned.scanId }]),
+          ),
+      );
+    } else {
+      invalidateReview();
+      setSkipped(new Set());
+    }
+    changePage(scanned);
+    if (!automatic || !sameSession)
+      setStatus(`Scanned ${scanned.fields.length} supported fields.`);
   }
 
   async function update(change: (draft: Memory) => void) {
@@ -458,46 +524,7 @@ function UnlockedPanel({
         </p>
         <button onClick={lock}>Lock memory</button>
         <fieldset disabled={busy} className="panel-controls">
-          <button
-            id="scan"
-            onClick={() =>
-              void run(async () => {
-                const scanned = await scanPage();
-                const sameDocument =
-                  page?.documentId === scanned.documentId &&
-                  page.tabId === scanned.tabId &&
-                  page.scope === scanned.scope;
-                if (sameDocument) {
-                  const ids = new Set(scanned.fields.map(({ id }) => id));
-                  setApproved(
-                    (current) =>
-                      new Map([...current].filter(([id]) => ids.has(id))),
-                  );
-                  setSkipped(
-                    (current) =>
-                      new Set([...current].filter((id) => ids.has(id))),
-                  );
-                  setDrafts(
-                    (current) =>
-                      new Map(
-                        [...current]
-                          .filter(([id]) => ids.has(id))
-                          .map(([id, draft]) => [
-                            id,
-                            { ...draft, scanId: scanned.scanId },
-                          ]),
-                      ),
-                  );
-                } else {
-                  invalidateReview();
-                  setSkipped(new Set());
-                }
-                setFormChanged(false);
-                setPage(scanned);
-                setStatus(`Scanned ${scanned.fields.length} supported fields.`);
-              })
-            }
-          >
+          <button id="scan" onClick={() => void run(() => refreshPage(page))}>
             Scan page
           </button>
           <button
@@ -536,7 +563,7 @@ function UnlockedPanel({
                   async () => {
                     try {
                       await session.assertCurrent(memory.revision);
-                      return true;
+                      return pageRef.current === page;
                     } catch {
                       return false;
                     }
@@ -550,9 +577,6 @@ function UnlockedPanel({
           >
             Fill approved
           </button>
-          {page && formChanged && (
-            <p role="status">Application fields changed. Scan to refresh.</p>
-          )}
           <section id="fields">
             {proposals.map(({ field, proposal }) => (
               <article key={field.id}>
@@ -592,10 +616,7 @@ function UnlockedPanel({
                   </>
                 )}
                 {clarification?.field.id === field.id && (
-                  <form
-                    key={page?.scanId + field.id}
-                    onSubmit={(event) => confirmAnswer(event, field)}
-                  >
+                  <form onSubmit={(event) => confirmAnswer(event, field)}>
                     <p>What is your answer to “{field.label}”?</p>
                     <label>
                       Confirmed answer
@@ -699,16 +720,20 @@ function UnlockedPanel({
           <ApplicantInterview memory={memory} update={update} />
           <CandidateSources memory={memory} update={update} />
           <ApplicationMaterials
-            key={page?.scanId + ":" + memory.revision}
+            key={applicationSessionKey(page) + ":" + memory.revision}
             memory={memory}
             update={update}
             page={page}
             assertCurrent={async () => {
               await session.assertCurrent(memory.revision);
-              if (page) await assertCurrentPage(page);
+              if (!page || pageRef.current !== page)
+                throw Error(
+                  "The application changed. Review the current page.",
+                );
+              await assertCurrentPage(page);
             }}
             onDraft={(proposal) => {
-              if (!page) return;
+              if (!page || pageRef.current !== page) return;
               setDrafts((current) =>
                 new Map(current).set(proposal.id, {
                   proposal,
