@@ -1,0 +1,19 @@
+{
+  "name": "@application-agent/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "schema:generate": "tsx scripts/schema.ts",
+    "schema:check": "tsx scripts/schema.ts --check",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "4.1.13"
+  },
+  "devDependencies": {
+    "tsx": "4.21.0",
+    "@types/node": "26.6.11"
+  }
+}
