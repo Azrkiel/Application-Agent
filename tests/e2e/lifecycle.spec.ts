@@ -41,6 +41,10 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await page.goto(fixture + "?job=" + application);
     await page.evaluate(() => {
       const form = document.querySelector("form");
+      const label = document.createElement("label");
+      label.textContent = "Employment job title";
+      label.append(document.createElement("input"));
+      form?.append(label);
       form?.addEventListener("submit", (event) => {
         event.preventDefault();
         document.body.dataset.submitted = "yes";
@@ -201,6 +205,44 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await panel.locator("#scan").click();
     const fields = panel.locator("#fields");
     await expect(fields).toContainText("Jordan Example");
+    const role = fields.locator("article").filter({
+      has: panel.getByText("Employment job title", { exact: true }),
+    });
+    const approveRole = role.getByRole("checkbox", {
+      name: "Approve this exact answer",
+    });
+    await expect(role).toContainText("Workshop Technician");
+    await expect(role.getByRole("blockquote")).toContainText(
+      "synthetic-role.txt",
+    );
+    await expect(approveRole).toHaveAccessibleDescription(
+      "Employment job title",
+    );
+    await approveRole.focus();
+    await expect(approveRole).toBeFocused();
+    await panel.keyboard.press("Space");
+    await expect(approveRole).toBeChecked();
+    await panel.getByText("Applicant memory", { exact: true }).click();
+    const roleReuse = panel.locator("#facts > section").filter({
+      hasText: "Workshop Technician",
+    });
+    await roleReuse
+      .getByLabel("Change reuse scope")
+      .selectOption("application");
+    await roleReuse
+      .getByRole("button", { name: "Confirm reuse change" })
+      .click();
+    await expect(approveRole).toHaveCount(0);
+    await expect(panel.locator("#fill")).toBeDisabled();
+    await expect(page.getByLabel("Employment job title")).toBeEmpty();
+    await panel.getByRole("button", { name: "Edit role or title" }).click();
+    await panel.locator("select[name=factId]").selectOption({
+      label: "Workshop Technician",
+    });
+    await panel.getByRole("button", { name: "Link confirmed fact" }).click();
+    await expect(approveRole).toBeVisible();
+    await expect(approveRole).not.toBeChecked();
+
     const email = fields
       .locator("article")
       .filter({ hasText: "Email address" });
@@ -226,25 +268,31 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     ).toBeVisible();
     await panel.getByLabel("Draft method").selectOption("outbound");
     await panel
-      .getByLabel("Permitted writing sample")
-      .selectOption({ label: "synthetic-essay.txt" });
-    await panel
       .getByText("Review writing sample and style", { exact: true })
       .click();
+    const styleNotes = panel.getByLabel(
+      "Style notes for this handoff (optional)",
+    );
+    const handoff = panel.getByLabel("Review and copy to ChatGPT manually");
+    const preparePrompt = panel.getByRole("button", {
+      name: "Prepare outbound prompt",
+    });
+    await styleNotes.fill("Use short sentences.");
+    await preparePrompt.click();
+    await expect(handoff).toHaveValue(/Use short sentences\./);
+    await styleNotes.fill("Keep the short opening sentence.");
+    await expect(handoff).toHaveCount(0);
+    await panel
+      .getByLabel("Permitted writing sample")
+      .selectOption({ label: "synthetic-essay.txt" });
     await expect(
       panel
         .getByRole("blockquote")
         .filter({ hasText: "The bracket still scraped." }),
     ).toBeVisible();
-    await panel
-      .getByLabel("Style notes for this handoff (optional)")
-      .fill("Keep the short opening sentence.");
-    await panel
-      .getByRole("button", { name: "Prepare outbound prompt" })
-      .click();
-    const prompt = await panel
-      .getByLabel("Review and copy to ChatGPT manually")
-      .inputValue();
+    await expect(styleNotes).toHaveValue("Keep the short opening sentence.");
+    await preparePrompt.click();
+    const prompt = await handoff.inputValue();
     const packet = JSON.parse(prompt.split("\n\nDATA\n\n").at(-1)!);
     expect(packet.evidence).toHaveLength(1);
     expect(prompt).toContain("Application Agent writing skill v1");
@@ -320,6 +368,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await email
       .getByRole("checkbox", { name: /Approve this exact answer/ })
       .check();
+    await approveRole.check();
     await panel.locator("#fill").click();
     await expect(page.getByLabel("Email address")).toHaveValue(
       "jordan@example.test",
@@ -327,6 +376,9 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await expect(
       page.getByLabel("Experience with CAD (150 words or fewer)"),
     ).toHaveValue("I designed a CAD bracket.");
+    await expect(page.getByLabel("Employment job title")).toHaveValue(
+      "Workshop Technician",
+    );
     await expect(page.getByLabel("Full name")).toBeEmpty();
     await expect(page.getByLabel("Work authorization")).toHaveValue("");
     await expect(page.locator("body")).not.toHaveAttribute(
@@ -466,6 +518,10 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       "jordan@example.test",
     );
     await expect(second.panel.locator("#fields")).not.toContainText("555-0101");
+    await expect(second.panel.locator("#fields")).not.toContainText(
+      "Workshop Technician",
+    );
+    await expect(second.page.getByLabel("Employment job title")).toBeEmpty();
     await expect(second.page.getByLabel("Email address")).toBeEmpty();
 
     const secondEmail = second.panel

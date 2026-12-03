@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="form-action 'none'" />
+    <title>Greenhouse synthetic application</title>
+  </head>
+  <body>
+    <h1>Greenhouse synthetic application</h1>
+    <form>
+      <p>
+        <label for="approved">First name</label>
+        <input id="approved" name="first_name" required />
+      </p>
+      <p>
+        <label for="unapproved">Last name</label>
+        <input id="unapproved" name="last_name" required />
+      </p>
+      <p>
+        <label for="existing">Email address</label>
+        <input
+          id="existing"
+          name="email"
+          type="email"
+          value="prefilled@example.test"
+          required
+        />
+      </p>
+      <p>
+        <label for="resume">Résumé upload</label>
+        <input id="resume" name="resume" type="file" accept=".pdf,.docx" />
+      </p>
+      <p>
+        <label for="unknown">Résumé text</label>
+        <textarea id="unknown" name="resume_text"></textarea>
+      </p>
+      <p>
+        <label
+          >Work authorization
+          <select name="question_101" data-manual>
+            <option value="">Choose</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
+          </select>
+        </label>
+      </p>
+      <p>
+        <label for="location">Location search</label>
+        <input
+          id="location"
+          name="location"
+          role="combobox"
+          data-manual
+          aria-expanded="false"
+          aria-controls="locations"
+        />
+        <span id="locations" role="listbox" hidden></span>
+      </p>
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>

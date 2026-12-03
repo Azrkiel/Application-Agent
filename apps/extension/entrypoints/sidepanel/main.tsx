@@ -1,4 +1,5 @@
 import { ExperienceLibrary } from "../../src/experience";
+import { resolveExperienceProposal } from "../../src/experience-proposals";
 import { ApplicationDetection } from "../../src/detection";
 import { ApplicantInterview } from "../../src/applicant";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -42,6 +43,22 @@ import {
 } from "../../src/materials";
 import { FactReuseEditor } from "../../src/fact-reuse";
 import "./panel.css";
+
+type ReviewedAnswer = {
+  proposal: Proposal;
+  experience?: Exclude<
+    ReturnType<typeof resolveExperienceProposal>,
+    { kind: "no-match" }
+  >;
+};
+type FieldReview = ReviewedAnswer & { field: Field };
+
+function openDetails(id: string) {
+  const details = document.getElementById(id);
+  if (!(details instanceof HTMLDetailsElement)) return;
+  details.open = true;
+  details.querySelector("summary")?.focus();
+}
 
 function ScopeControl({
   page,
@@ -270,7 +287,12 @@ function UnlockedPanel({
     // run and refreshPage read only the page supplied here and live refs.
   }, [page, busy]);
 
-  const proposals = (page?.fields ?? []).map((field) => {
+  const now = new Date();
+  const proposals = (page?.fields ?? []).map((field): FieldReview => {
+    const experience = resolveExperienceProposal(field, memory, page, now);
+    if (experience.kind !== "no-match") {
+      return { field, proposal: experience.proposal, experience };
+    }
     const deterministic = resolve(
       field,
       matchingFacts(memory, page, field.label),
@@ -284,22 +306,41 @@ function UnlockedPanel({
       draft.revision === memory.revision;
     return { field, proposal: validDraft ? draft.proposal : deterministic };
   });
-  const approvalKey = (proposal: Proposal) =>
+  const approvalKey = ({ proposal, experience }: ReviewedAnswer) =>
     JSON.stringify([
       memory.revision,
       proposal.status,
       proposal.value,
       proposal.evidence,
+      experience?.kind === "resolved" ? experience.evidenceKey : null,
     ]);
-  const isApproved = (proposal: Proposal) =>
-    approved.get(proposal.id) === approvalKey(proposal);
-  function reviewAnswer(proposal: Proposal, checked: boolean) {
+  const isApproved = (review: ReviewedAnswer) =>
+    approved.get(review.proposal.id) === approvalKey(review);
+  function reviewAnswer(review: ReviewedAnswer, checked: boolean) {
     setApproved((current) => {
       const next = new Map(current);
-      if (checked) next.set(proposal.id, approvalKey(proposal));
-      else next.delete(proposal.id);
+      if (checked) next.set(review.proposal.id, approvalKey(review));
+      else next.delete(review.proposal.id);
       return next;
     });
+  }
+
+  function reviewHasCurrentEvidence(review: FieldReview) {
+    const { field, proposal, experience } = review;
+    if (experience) {
+      const current = resolveExperienceProposal(field, memory, page);
+      return (
+        current.kind === "resolved" &&
+        approvalKey({
+          proposal: current.proposal,
+          experience: current,
+        }) === approvalKey(review)
+      );
+    }
+    const eligible = new Set(
+      matchingFacts(memory, page, field.label).map(({ id }) => id),
+    );
+    return proposal.evidence.every((id) => eligible.has(id));
   }
 
   const unanswered = proposals.filter(
@@ -530,41 +571,38 @@ function UnlockedPanel({
           </button>
           <button
             id="fill"
-            disabled={
-              !page || !proposals.some(({ proposal }) => isApproved(proposal))
-            }
+            disabled={!page || !proposals.some(isApproved)}
             onClick={() =>
               void run(async () => {
                 if (!page) return;
                 await session.assertCurrent(memory.revision);
-                const exact = proposals
-                  .filter(
-                    ({ proposal }) =>
-                      (proposal.status === "verified" ||
-                        proposal.status === "draft") &&
-                      isApproved(proposal),
-                  )
-                  .map(({ field, proposal }) => {
-                    const eligible = new Set(
-                      matchingFacts(memory, page, field.label).map(
-                        ({ id }) => id,
-                      ),
-                    );
-                    if (proposal.evidence.some((id) => !eligible.has(id))) {
-                      throw Error(
-                        "An approved answer no longer has current evidence. Review it again.",
-                      );
-                    }
-                    return proposal;
-                  });
+                const exact = proposals.filter(
+                  (review) =>
+                    (review.proposal.status === "verified" ||
+                      review.proposal.status === "draft") &&
+                    isApproved(review),
+                );
+                if (!exact.every(reviewHasCurrentEvidence)) {
+                  throw Error(
+                    "An approved answer no longer has current evidence. Review it again.",
+                  );
+                }
+                const reviewed = new Map(
+                  exact.map((review) => [review.proposal.id, review]),
+                );
                 setApproved(new Map());
                 const { count, firstFailure } = await fillApproved(
                   page,
-                  exact,
-                  async () => {
+                  exact.map(({ proposal }) => proposal),
+                  async (proposal) => {
                     try {
                       await session.assertCurrent(memory.revision);
-                      return pageRef.current === page;
+                      const review = reviewed.get(proposal.id);
+                      return (
+                        pageRef.current === page &&
+                        !!review &&
+                        reviewHasCurrentEvidence(review)
+                      );
                     } catch {
                       return false;
                     }
@@ -579,9 +617,9 @@ function UnlockedPanel({
             Fill approved
           </button>
           <section id="fields">
-            {proposals.map(({ field, proposal }) => (
+            {proposals.map(({ field, proposal, experience }) => (
               <article key={field.id}>
-                <strong>
+                <strong id={`review-label-${field.id}`}>
                   {field.label}
                   {field.required ? " *" : ""}
                 </strong>
@@ -597,15 +635,7 @@ function UnlockedPanel({
                   ) && (
                     <button
                       type="button"
-                      onClick={() => {
-                        const materials =
-                          document.querySelector<HTMLDetailsElement>(
-                            "#resume-materials",
-                          );
-                        if (!materials) return;
-                        materials.open = true;
-                        materials.querySelector("summary")?.focus();
-                      }}
+                      onClick={() => openDetails("resume-materials")}
                     >
                       Open résumé export
                     </button>
@@ -626,37 +656,66 @@ function UnlockedPanel({
                         )
                         .join(", ")}
                     </small>
+                    {experience?.kind === "resolved" &&
+                      experience.sources.map((source) => (
+                        <blockquote key={source.id}>
+                          {source.quote} <cite>{source.title}</cite>
+                        </blockquote>
+                      ))}
                     <label>
                       <input
                         type="checkbox"
-                        checked={isApproved(proposal)}
+                        aria-describedby={`review-label-${field.id}`}
+                        checked={isApproved({ proposal, experience })}
                         onChange={(event) =>
-                          reviewAnswer(proposal, event.target.checked)
+                          reviewAnswer(
+                            { proposal, experience },
+                            event.target.checked,
+                          )
                         }
                       />{" "}
                       Approve this exact answer
                     </label>
                   </>
                 )}
-                {clarification?.field.id === field.id && (
-                  <form onSubmit={(event) => confirmAnswer(event, field)}>
-                    <p>What is your answer to “{field.label}”?</p>
-                    <label>
-                      Confirmed answer
-                      <textarea name="answer" required />
-                    </label>
-                    <ScopeControl page={page} initial="application" />
-                    <ExpiryControl />
-                    <SharingControl />
-                    <button>Confirm and remember</button>
-                    <button
-                      type="button"
-                      onClick={() => toggle(setSkipped, field.id, true)}
-                    >
-                      Skip question
-                    </button>
-                  </form>
-                )}
+                {clarification?.field.id === field.id &&
+                  (experience ? (
+                    <>
+                      <p>
+                        Which confirmed employment role does this field ask for?
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => openDetails("experience-library")}
+                      >
+                        Review experience details
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggle(setSkipped, field.id, true)}
+                      >
+                        Skip question
+                      </button>
+                    </>
+                  ) : (
+                    <form onSubmit={(event) => confirmAnswer(event, field)}>
+                      <p>What is your answer to “{field.label}”?</p>
+                      <label>
+                        Confirmed answer
+                        <textarea name="answer" required />
+                      </label>
+                      <ScopeControl page={page} initial="application" />
+                      <ExpiryControl />
+                      <SharingControl />
+                      <button>Confirm and remember</button>
+                      <button
+                        type="button"
+                        onClick={() => toggle(setSkipped, field.id, true)}
+                      >
+                        Skip question
+                      </button>
+                    </form>
+                  ))}
               </article>
             ))}
           </section>
@@ -791,7 +850,7 @@ function UnlockedPanel({
                   revision: memory.revision,
                 }),
               );
-              reviewAnswer(proposal, false);
+              reviewAnswer({ proposal }, false);
             }}
           />
           <WrittenArtifacts memory={memory} />

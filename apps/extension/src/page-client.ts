@@ -270,7 +270,7 @@ export async function scanHasChanges(page: PageScan) {
 export async function fillApproved(
   page: PageScan,
   proposals: Proposal[],
-  memoryIsCurrent: () => Promise<boolean>,
+  memoryIsCurrent: (proposal: Proposal) => Promise<boolean>,
 ) {
   let count = 0;
   let firstFailure: string | undefined;
@@ -280,7 +280,7 @@ export async function fillApproved(
       continue;
     }
     try {
-      if (!(await memoryIsCurrent())) {
+      if (!(await memoryIsCurrent(proposal))) {
         firstFailure ??= "Applicant memory changed. Review the answers again.";
         break;
       }

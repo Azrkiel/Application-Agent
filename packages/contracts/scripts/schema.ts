@@ -27,7 +27,10 @@ for (const [name, schema] of Object.entries(recordSchemas)) {
     continue;
   }
 
-  if (!existsSync(path) || readFileSync(path, "utf8") !== content) {
+  if (
+    !existsSync(path) ||
+    readFileSync(path, "utf8").replaceAll("\r\n", "\n") !== content
+  ) {
     console.error(`Generated schema is missing or stale: ${path}`);
     process.exitCode = 1;
   }
