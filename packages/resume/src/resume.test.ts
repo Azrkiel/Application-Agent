@@ -72,8 +72,20 @@ function fixture(): ResumeReviewInput {
       ],
     },
     stories: [
-      { action: "fact-1", situation: "fact-5", result: "fact-3" },
-      { action: "fact-3" },
+      {
+        action: evidence(led, 1),
+        situation: {
+          ...evidence(required, 5),
+          quote: "I observed somebody perform an audit.",
+        },
+        result: evidence(candidate, 3, "candidate"),
+        metric: {
+          factId: "fact-6",
+          factRevision: 1,
+          quote: "12%",
+          confirmationId: "confirmation-6",
+        },
+      },
     ],
   };
 }
@@ -154,7 +166,7 @@ describe("AA-060–063 résumé review", () => {
     expect(review.interview.stories).toMatchObject([
       {
         parts: { action: { factId: "fact-1" } },
-        missing: ["situation", "task", "result"],
+        missing: ["situation", "task", "result", "role"],
       },
     ]);
     expect(review.atsText).not.toMatch(
@@ -173,6 +185,40 @@ describe("AA-060–063 résumé review", () => {
       "Final Accuracy Check",
     ]);
     expect(review.reviewText).toContain("Story 1 · Incomplete");
+    expect(review.reviewText).toContain(
+      "metric: “12%” (fact fact-6 v1, applicant confirmation confirmation-6)",
+    );
+    expect(review.reviewText).toContain("role: Missing");
+  });
+
+  it("caps selected stories at three and marks completion from all required parts", () => {
+    const confirmation = {
+      factId: "fact-7",
+      factRevision: 2,
+      quote: "Fixture story detail",
+      confirmationId: "confirmation-7",
+    };
+    const input = skipCandidates(fixture());
+    const review = buildResumeReview({
+      ...input,
+      stories: [
+        {
+          situation: confirmation,
+          task: confirmation,
+          action: confirmation,
+          result: confirmation,
+          role: confirmation,
+        },
+        {},
+        {},
+        { action: { ...confirmation, quote: "Fourth story" } },
+      ],
+    });
+    expect(
+      review.interview.stories.map((story) => story.missing.length),
+    ).toEqual([0, 5, 5]);
+    expect(review.reviewText).not.toMatch(/Story 1 · Incomplete|Fourth story/);
+    expect(review.reviewText).toContain("Story 2 · Incomplete");
   });
 
   it("keeps each selected bullet under its original role and reports moves separately from wording edits", () => {

@@ -2,10 +2,13 @@ import {
   approveResumeReview,
   buildResumeReview,
   renderResume,
+  resumeStoryParts,
   type ResumeEntry,
   type ResumeEvidence,
+  type ResumeStory,
 } from "@application-agent/resume";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { summarizeStory } from "@application-agent/applicant";
 import type { Fact } from "@application-agent/contracts";
 import { eligibleFacts, type Memory } from "@application-agent/memory";
 import {
@@ -868,6 +871,38 @@ export function WrittenArtifacts({ memory }: { memory: Memory }) {
   );
 }
 
+function resumeEvidence(
+  memory: Memory,
+  fact: Fact,
+  claim = formatValue(fact.value),
+): ResumeEvidence[] {
+  return fact.sourceSpanIds.flatMap((id) => {
+    const span = memory.spans.find((item) => item.id === id && !item.deletedAt);
+    if (
+      !span ||
+      !memory.documents.some(
+        (item) =>
+          item.id === span.sourceId &&
+          item.revision === span.sourceRevision &&
+          !item.deletedAt,
+      )
+    )
+      return [];
+    return [
+      {
+        factId: fact.id,
+        factRevision: fact.revision,
+        spanId: span.id,
+        sourceId: span.sourceId,
+        sourceRevision: span.sourceRevision,
+        quote: span.quote,
+        claim,
+        state: fact.state === "confirmed" ? "confirmed" : "candidate",
+      },
+    ];
+  });
+}
+
 export function ResumeMaterials({
   memory,
   page,
@@ -883,11 +918,23 @@ export function ResumeMaterials({
   const [approved, setApproved] = useState("");
   const [skipped, setSkipped] = useState<string[]>([]);
   const [status, setStatus] = useState("");
-  const [revision, setRevision] = useState(-1);
+  const [selectedStories, setSelectedStories] = useState<string[]>([]);
+  const [reviewContext, setReviewContext] = useState<{
+    revision: number;
+    scope: string | undefined;
+    expiresAt: string | undefined;
+  }>();
   const source = memory.documents.find(
     (item) => item.id === sourceId && item.kind === "resume" && !item.deletedAt,
   );
-  const activeReview = revision === memory.revision ? review : undefined;
+  const activeReview =
+    reviewContext?.revision === memory.revision &&
+    reviewContext.scope === page?.scope
+      ? review
+      : undefined;
+  const availableStories = (memory.stories ?? []).filter(
+    (story) => story.ownerId === memory.ownerId,
+  );
 
   function reset() {
     setReview(undefined);
@@ -903,7 +950,7 @@ export function ResumeMaterials({
     const current = eligibleFacts(memory, {
       application: lookup(page).application,
     });
-    const evidence: ResumeEvidence[] = [
+    const evidence = [
       ...current,
       ...memory.facts.filter(
         (fact) =>
@@ -915,46 +962,64 @@ export function ResumeMaterials({
               source.id,
           ),
       ),
-    ].flatMap((fact) =>
-      fact.sourceSpanIds.flatMap((id) => {
-        const span = memory.spans.find(
-          (item) => item.id === id && !item.deletedAt,
-        );
-        if (
-          !span ||
-          !memory.documents.some(
-            (item) =>
-              item.id === span.sourceId &&
-              item.revision === span.sourceRevision &&
-              !item.deletedAt,
-          )
-        )
-          return [];
-        return [
-          {
-            factId: fact.id,
-            factRevision: fact.revision,
-            spanId: span.id,
-            sourceId: span.sourceId,
-            sourceRevision: span.sourceRevision,
-            quote: span.quote,
-            claim: formatValue(fact.value),
-            state:
-              fact.state === "confirmed"
-                ? ("confirmed" as const)
-                : ("candidate" as const),
-          },
-        ];
-      }),
+    ].flatMap((fact) => resumeEvidence(memory, fact));
+    const now = new Date();
+    const eligibleStoryFacts = new Map(
+      eligibleFacts(memory, lookup(page), now).map((fact) => [fact.id, fact]),
     );
+    let expiresAt: string | undefined;
+    const stories = availableStories
+      .filter((story) => selectedStories.includes(story.id))
+      .map((story) => {
+        const parts: ResumeStory = {};
+        const { missingParts } = summarizeStory(story, memory.facts, now);
+        for (const part of resumeStoryParts) {
+          const reference = story.parts[part];
+          if (!reference || missingParts.includes(part)) continue;
+          const fact = eligibleStoryFacts.get(reference.factId);
+          if (
+            fact?.state !== "confirmed" ||
+            fact.revision !== reference.revision
+          )
+            continue;
+          const value = formatValue(fact.value);
+          const claim = fact.units ? `${value} ${fact.units}` : value;
+          if (fact.sourceSpanIds.length) {
+            const evidence = resumeEvidence(memory, fact, claim).find(
+              (item) => item.quote === claim,
+            );
+            if (evidence) parts[part] = evidence;
+          } else if (fact.confirmationId) {
+            parts[part] = {
+              factId: fact.id,
+              factRevision: fact.revision,
+              confirmationId: fact.confirmationId,
+              quote: claim,
+            };
+          }
+          if (
+            parts[part] &&
+            fact.validUntil &&
+            (!expiresAt || fact.validUntil < expiresAt)
+          ) {
+            expiresAt = fact.validUntil;
+          }
+        }
+        return parts;
+      });
     const result = buildResumeReview({
       posting,
       evidence,
       resume: resumeOutline(source.text),
       skippedRequirementIds: skip,
+      stories,
     });
     setReview(result);
-    setRevision(memory.revision);
+    setReviewContext({
+      revision: memory.revision,
+      scope: page?.scope,
+      expiresAt,
+    });
     setApproved("");
     setStatus(
       result.nextQuestion?.text ??
@@ -968,6 +1033,18 @@ export function ResumeMaterials({
       await action();
     } catch (error) {
       setStatus(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  function assertReviewTime() {
+    if (
+      reviewContext?.expiresAt &&
+      reviewContext.expiresAt <= new Date().toISOString()
+    ) {
+      reset();
+      throw new Error(
+        "Story evidence expired. Build and review the pack again.",
+      );
     }
   }
 
@@ -1005,6 +1082,36 @@ export function ResumeMaterials({
           }}
         />
       </label>
+      {availableStories.length > 0 && (
+        <fieldset>
+          <legend>Interview stories</legend>
+          <p>
+            Select up to three stories. Each detail must allow reuse for this
+            application.
+          </p>
+          {availableStories.map((story, index) => {
+            const selected = selectedStories.includes(story.id);
+            return (
+              <label key={story.id}>
+                <input
+                  type="checkbox"
+                  checked={selected}
+                  disabled={!selected && selectedStories.length >= 3}
+                  onChange={(event) => {
+                    setSelectedStories(
+                      event.currentTarget.checked
+                        ? [...selectedStories, story.id]
+                        : selectedStories.filter((id) => id !== story.id),
+                    );
+                    reset();
+                  }}
+                />
+                Story {index + 1}
+              </label>
+            );
+          })}
+        </fieldset>
+      )}
       <button
         disabled={!source || !posting.trim()}
         onClick={() => void execute(async () => build(skipped))}
@@ -1048,6 +1155,7 @@ export function ResumeMaterials({
             disabled={activeReview.blocked}
             onClick={() =>
               void execute(async () => {
+                assertReviewTime();
                 setApproved(await approveResumeReview(activeReview));
                 setStatus("Exact review and résumé approved for export.");
               })
@@ -1062,12 +1170,14 @@ export function ResumeMaterials({
                   key={format}
                   onClick={() =>
                     void execute(async () => {
+                      assertReviewTime();
                       const file = await renderResume(
                         activeReview,
                         approved,
                         format,
                       );
                       await assertCurrent();
+                      assertReviewTime();
                       download(
                         new Blob([Uint8Array.from(file.bytes)], {
                           type: file.mimeType,
@@ -1082,12 +1192,15 @@ export function ResumeMaterials({
               ))}
               <button
                 onClick={() =>
-                  download(
-                    new Blob([activeReview.reviewText], {
-                      type: "text/plain;charset=utf-8",
-                    }),
-                    "resume-review.txt",
-                  )
+                  void execute(async () => {
+                    assertReviewTime();
+                    download(
+                      new Blob([activeReview.reviewText], {
+                        type: "text/plain;charset=utf-8",
+                      }),
+                      "resume-review.txt",
+                    );
+                  })
                 }
               >
                 Download review pack

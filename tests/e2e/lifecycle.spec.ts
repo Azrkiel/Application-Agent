@@ -327,6 +327,34 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await expect(
       panel.getByRole("button", { name: "Download response" }),
     ).toBeVisible();
+    await panel.getByLabel("Workspace").selectOption({ label: "Story bank" });
+    await panel.getByRole("button", { name: "New story" }).click();
+    for (const [question, answer, reuse] of [
+      [
+        "What was happening at the time?",
+        "We tested a bracket prototype.",
+        "global",
+      ],
+      [
+        "What task or goal were you responsible for?",
+        "Confidential fixture objective.",
+        "never",
+      ],
+      [
+        "What did you personally do?",
+        "I tracked noise during testing.",
+        "global",
+      ],
+    ]) {
+      const detail = panel.getByLabel(question, { exact: true });
+      await detail.fill(answer);
+      await panel.getByLabel("Use of this detail").selectOption(reuse);
+      await panel
+        .getByRole("button", { name: "Confirm and save story detail" })
+        .click();
+      await expect(detail).toHaveCount(0);
+    }
+
     await panel
       .getByText("Tailor and export a résumé", { exact: true })
       .click();
@@ -336,9 +364,23 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await panel
       .getByLabel("Job posting", { exact: true })
       .fill("Requirements\n- Experience designing CAD brackets");
+    const selectStory = panel
+      .getByRole("group", { name: "Interview stories" })
+      .getByRole("checkbox", { name: "Story 1" });
+    await selectStory.check();
     await panel.getByRole("button", { name: "Build review pack" }).click();
-    await expect(panel.getByLabel("Review document")).toHaveValue(
-      /Interview Readiness Pack/,
+    const reviewDocument = panel.getByLabel("Review document");
+    await expect(reviewDocument).toHaveValue(/Interview Readiness Pack/);
+    await expect(reviewDocument).toHaveValue(/Story 1 · Incomplete/);
+    await expect(reviewDocument).toHaveValue(
+      /I tracked noise during testing.*applicant confirmation/,
+    );
+    await expect(reviewDocument).toHaveValue(/task: Missing/);
+    await expect(reviewDocument).not.toHaveValue(
+      /Confidential fixture objective/,
+    );
+    await expect(panel.getByLabel("ATS résumé")).not.toHaveValue(
+      /I tracked noise during testing/,
     );
     await panel
       .getByRole("button", { name: "Approve exact documents" })
@@ -352,6 +394,18 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
         new RegExp("\\." + extension.toLowerCase() + "$"),
       );
     }
+
+    const reviewDownload = panel.waitForEvent("download");
+    await panel.getByRole("button", { name: "Download review pack" }).click();
+    const reviewPath = await (await reviewDownload).path();
+    expect(reviewPath).toBeTruthy();
+    const reviewText = await readFile(reviewPath!, "utf8");
+    expect(reviewText).toContain("I tracked noise during testing.");
+    expect(reviewText).not.toContain("Confidential fixture objective.");
+    await selectStory.uncheck();
+    await expect(
+      panel.getByRole("button", { name: "Download review pack" }),
+    ).toHaveCount(0);
 
     await browser?.close();
     const second = await open("second");

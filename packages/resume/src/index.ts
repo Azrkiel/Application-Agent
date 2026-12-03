@@ -24,8 +24,29 @@ export type ResumeEntry = {
   kind: "text" | "bullet";
 };
 
-const storyParts = ["situation", "task", "action", "result"] as const;
-type StoryPart = (typeof storyParts)[number];
+const requiredStoryParts = [
+  "situation",
+  "task",
+  "action",
+  "result",
+  "role",
+] as const;
+export const resumeStoryParts = [
+  ...requiredStoryParts,
+  "metric",
+  "context",
+  "reflection",
+] as const;
+type StoryPart = (typeof resumeStoryParts)[number];
+
+type ApplicantConfirmation = Pick<
+  ResumeEvidence,
+  "factId" | "factRevision" | "quote"
+> & { confirmationId: string };
+
+export type ResumeStory = Partial<
+  Record<StoryPart, ResumeEvidence | ApplicantConfirmation>
+>;
 
 export type ResumeReviewInput = {
   posting: string;
@@ -39,7 +60,8 @@ export type ResumeReviewInput = {
     }[];
   };
   skippedRequirementIds?: readonly string[];
-  stories?: readonly Partial<Record<StoryPart, string>>[];
+  /** Applicant-selected story parts with current scope and exact fact revisions. */
+  stories?: readonly ResumeStory[];
 };
 
 type Fit = {
@@ -74,7 +96,7 @@ export type ResumeReview = {
     strengths: Fit[];
     gaps: { requirement: Requirement; outline: string[] }[];
     stories: {
-      parts: Partial<Record<StoryPart, ResumeEvidence>>;
+      parts: ResumeStory;
       missing: StoryPart[];
     }[];
   };
@@ -216,7 +238,10 @@ const asText = (lines: readonly ResumeLine[]) =>
     .map((line) => (line.kind === "bullet" ? `• ${line.text}` : line.text))
     .join("\n");
 
-function cite(item: ResumeEvidence) {
+function cite(item: ResumeEvidence | ApplicantConfirmation) {
+  if ("confirmationId" in item) {
+    return `“${singleLine(item.quote)}” (fact ${item.factId} v${item.factRevision}, applicant confirmation ${item.confirmationId})`;
+  }
   return `“${singleLine(item.quote)}” (fact ${item.factId} v${item.factRevision}, source ${item.sourceId} v${item.sourceRevision}, span ${item.spanId})`;
 }
 
@@ -358,20 +383,23 @@ export function buildResumeReview(input: ResumeReviewInput): ResumeReview {
             "State which experience you can confirm, and acknowledge that this requirement has no supporting evidence.",
           ],
     }));
-  const stories = (input.stories ?? [])
-    .map((story) => {
-      const parts: Partial<Record<StoryPart, ResumeEvidence>> = {};
-      for (const part of storyParts) {
-        const claimId = story[part];
-        const evidence = claimId
-          ? confirmed.find((item) => item.factId === claimId)
-          : undefined;
+  const stories = (input.stories ?? []).slice(0, 3).map((story) => {
+    const parts: ResumeStory = {};
+    for (const part of resumeStoryParts) {
+      const item = story[part];
+      if (!item) continue;
+      if ("confirmationId" in item) {
+        if (item.confirmationId && item.quote.trim()) parts[part] = { ...item };
+      } else {
+        const [evidence] = exactEvidence([item], "confirmed");
         if (evidence) parts[part] = evidence;
       }
-      return { parts, missing: storyParts.filter((part) => !parts[part]) };
-    })
-    .filter((story) => Object.keys(story.parts).length)
-    .slice(0, 3);
+    }
+    const missing: StoryPart[] = requiredStoryParts.filter(
+      (part) => !parts[part],
+    );
+    return { parts, missing };
+  });
 
   const reviewLines = [
     heading("Tailored Resume"),
@@ -413,11 +441,11 @@ export function buildResumeReview(input: ResumeReviewInput): ResumeReview {
     ]),
     ...stories.flatMap((story, index) => [
       text(`Story ${index + 1}${story.missing.length ? " · Incomplete" : ""}`),
-      ...storyParts.map((part) =>
-        text(
-          `${part}: ${story.parts[part] ? cite(story.parts[part]) : "Missing"}`,
-        ),
-      ),
+      ...resumeStoryParts.flatMap((part) => {
+        const evidence = story.parts[part];
+        if (evidence) return [text(`${part}: ${cite(evidence)}`)];
+        return story.missing.includes(part) ? [text(`${part}: Missing`)] : [];
+      }),
     ]),
     ...(stories.length ? [] : [text("No supported stories are available.")]),
     heading("Final Accuracy Check"),
