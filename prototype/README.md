@@ -1,0 +1,5 @@
+# Runnable starter (v0.1 adaptation)
+
+This is a compact GitHub starter adapted from the earlier local prototype, not the exact original ZIP or production implementation. It includes local confirmed-answer storage, conservative field matching, explicit scan/review/fill, scoped memory, document text intake, and a manual ChatGPT prompt handoff with the supplied writing skill. It does not claim full AI response validation, direct API integration, formatted resume export, PDF parsing, encrypted storage, or ATS compatibility. Complete those in BUILD_PLAN.md.
+
+Load this folder unpacked at chrome://extensions (Developer mode). Click toolbar icon, then Scan. Open demo-application.html through a local HTTP server (python -m http.server 8000 from this folder); use synthetic data only. Node tests: node --test core.test.mjs. The original local prototype passed its core tests; this GitHub adaptation requires its own browser/CI verification. No real applicant data is included. Local storage and JSON export are plaintext. Do not enter sensitive data. Review the outbound prompt before copying it to ChatGPT. Nothing is automatically submitted.
