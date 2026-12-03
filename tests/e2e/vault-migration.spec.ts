@@ -81,7 +81,7 @@ test("migrates confirmed legacy facts to encrypted memory only after consent", a
 
     seed.once("dialog", (dialog) => void dialog.accept());
     await migrate.click();
-    await expect(seed.getByRole("status")).toContainText(
+    await expect(seed.locator("#status")).toContainText(
       "Legacy profile migrated.",
     );
     await expect(migrate).toHaveCount(0);
@@ -117,7 +117,7 @@ test("migrates confirmed legacy facts to encrypted memory only after consent", a
       mimeType: "application/json",
       buffer: Buffer.from(JSON.stringify(legacy)),
     });
-    await expect(restarted.getByRole("status")).toContainText(
+    await expect(restarted.locator("#status")).toContainText(
       "Legacy profile migrated.",
     );
     await expect(stored).toHaveCount(2);
