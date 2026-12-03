@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="form-action 'none'" />
+    <title>Ashby synthetic application</title>
+  </head>
+  <body>
+    <h1>Ashby synthetic application</h1>
+    <form>
+      <p>
+        <label for="unapproved">Full name</label>
+        <input id="unapproved" name="_systemfield_name" required />
+      </p>
+      <p>
+        <label for="existing">Email address</label>
+        <input
+          id="existing"
+          name="_systemfield_email"
+          type="email"
+          value="prefilled@example.test"
+          required
+        />
+      </p>
+      <p>
+        <span id="office-title">Office preference</span>
+        <select id="approved" name="office" aria-labelledby="office-title">
+          <option value="">Choose</option>
+          <option value="north">North office</option>
+          <option value="south">South office</option>
+        </select>
+      </p>
+      <p>
+        <label for="resume">Résumé upload</label>
+        <input
+          id="resume"
+          name="_systemfield_resume"
+          type="file"
+          accept=".pdf,.docx"
+        />
+      </p>
+      <p>
+        <label for="unknown">Describe a relevant project</label>
+        <textarea id="unknown" name="relevant_project"></textarea>
+      </p>
+      <p>
+        <label
+          >Areas of interest
+          <select name="interests" multiple data-manual>
+            <option value="art">Art</option>
+            <option value="design">Design</option>
+          </select>
+        </label>
+      </p>
+      <fieldset>
+        <legend>Optional survey</legend>
+        <label
+          >Demographic questionnaire
+          <select name="demographic_survey" data-manual>
+            <option value="">Choose</option>
+            <option value="decline">Decline to answer</option>
+          </select>
+        </label>
+      </fieldset>
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>

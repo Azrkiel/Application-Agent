@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="form-action 'none'" />
+    <title>Lever synthetic application</title>
+  </head>
+  <body>
+    <h1>Lever synthetic application</h1>
+    <form>
+      <p>
+        <label>Full name <input id="approved" name="name" required /></label>
+      </p>
+      <p>
+        <label
+          >Email address
+          <input id="unapproved" name="email" type="email" required
+        /></label>
+      </p>
+      <p>
+        <label
+          >Current company
+          <input id="existing" name="org" value="Applicant-entered company"
+        /></label>
+      </p>
+      <p>
+        <label
+          >Résumé upload
+          <input id="resume" name="resume" type="file" accept="application/pdf"
+        /></label>
+      </p>
+      <p>
+        <label
+          >Additional information
+          <textarea id="unknown" name="comments"></textarea>
+        </label>
+      </p>
+      <p>
+        <label
+          ><input name="consent" type="checkbox" data-manual /> Privacy policy
+          consent</label
+        >
+      </p>
+      <div role="group" aria-label="Links">
+        <div
+          contenteditable="true"
+          role="textbox"
+          aria-label="Additional links"
+          data-manual
+        >
+          Add profile links
+        </div>
+      </div>
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>

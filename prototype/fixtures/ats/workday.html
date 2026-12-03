@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="form-action 'none'" />
+    <title>Workday synthetic application</title>
+  </head>
+  <body>
+    <h1>Workday synthetic application</h1>
+    <form>
+      <fieldset>
+        <legend>My information</legend>
+        <p>
+          <label>First name <input id="unapproved" required /></label>
+        </p>
+        <p>
+          <label
+            >Email address
+            <input
+              id="existing"
+              type="email"
+              value="prefilled@example.test"
+              required
+          /></label>
+        </p>
+        <p>
+          <label>Phone number <input id="approved" type="tel" /></label>
+        </p>
+      </fieldset>
+      <fieldset>
+        <legend>My experience</legend>
+        <p>
+          <label>Previous job title <input id="unknown" /></label>
+        </p>
+        <div>
+          <div
+            role="combobox"
+            aria-label="Skills search"
+            aria-expanded="false"
+            aria-controls="skills"
+            tabindex="0"
+            data-manual
+          >
+            Choose skills
+          </div>
+          <span id="skills" role="listbox" hidden></span>
+        </div>
+        <p>
+          <label
+            >Résumé upload <input id="resume" type="file" accept=".pdf,.docx"
+          /></label>
+        </p>
+      </fieldset>
+      <p>
+        <label
+          ><input type="checkbox" data-manual /> Certify application
+          accuracy</label
+        >
+      </p>
+      <button id="continue" type="button">Continue</button>
+      <button type="submit">Submit application</button>
+    </form>
+  </body>
+</html>
