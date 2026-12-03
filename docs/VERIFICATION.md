@@ -229,3 +229,11 @@ The fresh cloud checkout started clean at `64b09e3c4df84e3ab8984543a25a497ecd58c
 The stock Playwright `v1.58.2-noble` image pulled successfully. The Docker VFS driver ran out of space while creating its container. The recovery used an Ubuntu 24.04 base, `pnpm exec playwright install-deps chromium`, and the same Playwright-managed Chromium 145.0.7632.6. The locked Node install ran on the cloud host and its dependencies were mounted for the Noble checks.
 
 The isolated Windows profile was unavailable in this cloud workspace. Windows desktop, live ATS, live provider and publication results remain pending. The candidate work is committed locally.
+
+## AA-010 encrypted vault acceptance
+
+The baseline implementation branch at `813a216a3adbdefbbafe4dcb28b02b8a9445feba` had the same tree as merged `main` at `e96bb147e4032d84be6cba16130620d2ada69a0b`. Vault sessions now use a repository interface for envelope reads and conditional commits. Dexie checks that the session is unlocked and that the full persisted envelope matches before updating or deleting it.
+
+The migration regression constructs an encrypted v1 vault using the historical authentication header. Opening it keeps the original row. An injected failure after the v2 IndexedDB put rolls back the transaction and preserves the v1 row and session revision. A successful retry advances the vault revision once. Restarting and unlocking preserves the owner, fact UUID, application scope, source document and literal evidence span. Another owner's encrypted vault stays byte-identical. The regression also checks that a v1 backup restores into a v2 vault and rejects a relabeled envelope. The packaged Chromium migration test separately verifies consent, plaintext cleanup, restart and idempotent reimport of prototype data.
+
+The frozen install passed on the cloud host with Node 24.22.3 and pnpm 11.25.0. Using those dependencies on Ubuntu 24.04, lint, typecheck, contract schema check, 5 prototype tests, 382 Vitest tests, build, 19 Chromium tests and 108 locked API tests passed. The Chromium suite ran with one worker in 39.6 s. Scan p95 was 4.00 ms and lookup p95 was 27.70 ms. The production ZIP passed integrity and root MV3 manifest checks. Repackaging on the host reproduced SHA-256 `1cfff533ab45efbd31576af1cd8e8b8b90d18f5b8dae56fd7e45bd66967bfddc`.

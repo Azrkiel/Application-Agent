@@ -16,7 +16,7 @@ M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7; M8 optional after M7. M3 an
 Exit: installable scaffold, typed contracts, reproducible CI.
 
 ## M1 — Applicant knowledge base (depends M0)
-- [ ] AA-010 Implement Dexie repository and migrations, atomic transactions, stable UUIDs, revision counters, owner partition and repository interfaces. AC: restart persistence, rollback and migration tests.
+- [x] AA-010 Implement Dexie repository and migrations, atomic transactions, stable UUIDs, revision counters, owner partition and repository interfaces. AC: restart persistence, rollback and migration tests. [Acceptance evidence](docs/VERIFICATION.md#aa-010-encrypted-vault-acceptance)
 - [ ] AA-011 Build onboarding wizard for contact, education, employment, projects, research, leadership, achievements, skills, preferences and availability; optional skip. No inferred values. AC: resume later, clear incomplete states, edit/delete.
 - [ ] AA-012 Fact editor and source viewer with per-claim evidence excerpt, status, scope, date, sensitivity, sharing consent, expiry, supersedes. AC: conflicting facts prevent reuse; correction invalidates downstream approval.
 - [x] AA-013 Story bank (situation, task, action, result, exact role, metric, supporting facts), completeness view and direct follow-up. AC: missing result stays missing; no inferred role.
