@@ -14,7 +14,7 @@ pnpm build
 1. Open `chrome://extensions` and enable **Developer mode**.
 2. Choose **Load unpacked** and select `apps/extension/.output/chrome-mv3`. If you have the Chrome ZIP from CI, unzip it and select the directory containing `manifest.json`.
 3. Click **Application Agent** on Chrome's toolbar, then create and unlock an encrypted vault. Keep the passphrase and an encrypted backup somewhere you can recover them.
-4. Import a résumé and any essay you wrote. Confirm résumé excerpts one at a time and choose what question each excerpt answers. Use the interview and story bank to record details your documents omit.
+4. Import a résumé and any essay you wrote. Confirm résumé excerpts one at a time and choose what question each excerpt answers. Use the interview and story bank to record details your documents omit. The experience library can link facts to roles and dates while retaining their evidence and reuse scope.
 5. Open the application page and click the extension toolbar icon to grant access. In the side panel, select **Scan page**. Review each proposed value and check the box for each exact answer you want to fill.
 6. Use **Draft a written response** for eligible text areas or **Tailor and export a résumé** to review a role-fit and interview pack and download the approved résumé in PDF or DOCX.
 
@@ -34,7 +34,7 @@ The extension requests access to the active tab when you use the toolbar action.
 
 Offline response drafts select literal confirmed excerpts. The manual handoff provides a prompt you can review and paste into ChatGPT, then validates the structured response on import. The optional [loopback API](apps/api/README.md) requires a separately authorized provider key on the server. A ChatGPT subscription is sufficient only for the manual workflow. Review all outgoing text, since data sent to a provider becomes subject to that provider's retention policies.
 
-Use the extension's backup and deletion controls to manage local data. Deleting a vault leaves independently saved backup files and data already sent to providers in place. This public repository uses synthetic applicant data exclusively.
+Use the extension's backup and deletion controls to manage local data. If a backup belongs to an existing vault, you can restore it as a separate encrypted copy. Deleting a vault leaves independently saved backup files and data already sent to providers in place. This public repository uses synthetic applicant data exclusively.
 
 ## Development status
 

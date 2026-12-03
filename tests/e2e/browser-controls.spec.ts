@@ -312,3 +312,65 @@ test("keeps open shadow controls bound to their own host and label scope", async
   await expect(page.locator("#to-replace").locator("input")).toBeEmpty();
   await expect(page.locator("#hidden-later").locator("input")).toBeEmpty();
 });
+
+test("incremental scans retain only unchanged field IDs", async ({ page }) => {
+  const initial = await openFixture(
+    page,
+    `<form>
+      <label>Stable question <input id="stable"></label>
+      <label>Changed question <input id="changed"></label>
+      <label>Removed question <input id="removed"></label>
+      <label>Reinserted question <input id="reinserted"></label>
+    </form>`,
+  );
+  const [stable, changed, removed, reinserted] = initial.fields;
+  const dirty = (scanId: string) =>
+    page.evaluate(
+      (id) => globalThis.applicationAgentStarter?.isDirty(id),
+      scanId,
+    );
+  expect(await dirty(initial.scanId)).toBe(false);
+  await page.evaluate(() => {
+    document.querySelector("#changed")?.setAttribute("maxlength", "16");
+    document.querySelector("#removed")?.remove();
+    const form = document.querySelector("form");
+    const label = document.querySelector("#reinserted")?.parentElement;
+    if (!form || !label) throw Error("Missing fixture field.");
+    label.remove();
+    form.append(label);
+    form.insertAdjacentHTML(
+      "beforeend",
+      '<label>New question <input id="new"></label>',
+    );
+  });
+  expect(await dirty(initial.scanId)).toBe(true);
+  const refreshed = await page.evaluate(() =>
+    globalThis.applicationAgentStarter?.scan(),
+  );
+  if (!refreshed) throw Error("Missing rescan.");
+  const byLabel = new Map(
+    refreshed.fields.map((field) => [field.label, field.id]),
+  );
+  expect(refreshed.scanId).not.toBe(initial.scanId);
+  expect(await dirty(initial.scanId)).toBe(true);
+  expect(await dirty(refreshed.scanId)).toBe(false);
+  expect(byLabel.get(stable.label)).toBe(stable.id);
+  expect(byLabel.get(changed.label)).not.toBe(changed.id);
+  expect(byLabel.has(removed.label)).toBe(false);
+  expect(byLabel.get(reinserted.label)).not.toBe(reinserted.id);
+  expect(byLabel.get("New question")).toBeTruthy();
+  expect(await fill(page, initial.scanId, stable.id, "STALE")).toMatchObject({
+    ok: false,
+  });
+  for (const field of [changed, removed, reinserted]) {
+    expect(await fill(page, refreshed.scanId, field.id, "STALE")).toMatchObject(
+      { ok: false },
+    );
+  }
+  expect(
+    await fill(page, refreshed.scanId, stable.id, "APPROVED"),
+  ).toMatchObject({ ok: true });
+  await expect(page.locator("#stable")).toHaveValue("APPROVED");
+  await expect(page.locator("#changed")).toBeEmpty();
+  await expect(page.locator("#new")).toBeEmpty();
+});

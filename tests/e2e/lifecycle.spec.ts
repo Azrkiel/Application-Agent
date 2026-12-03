@@ -117,6 +117,33 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       /The bracket still scraped/,
     );
 
+    await panel.getByLabel("Document type").selectOption("resume");
+    await panel.getByLabel("Document", { exact: true }).setInputFiles({
+      name: "synthetic-role.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Workshop Technician"),
+    });
+    await panel.getByRole("button", { name: "Import document" }).click();
+    await panel
+      .getByLabel("What question does it answer?")
+      .fill("Workshop role");
+    await panel
+      .getByRole("button", { name: "Confirm for all applications" })
+      .click();
+    await panel.getByText("Experience library", { exact: true }).click();
+    await panel.getByRole("button", { name: "Add experience" }).click();
+    await panel.getByRole("button", { name: "Edit role or title" }).click();
+    await panel
+      .locator("select[name=factId]")
+      .selectOption({ label: "Workshop Technician" });
+    await panel.getByRole("button", { name: "Link confirmed fact" }).click();
+    await expect(
+      panel
+        .getByRole("blockquote")
+        .filter({ hasText: "synthetic-role.txt" })
+        .filter({ visible: true }),
+    ).toContainText("Workshop Technician");
+
     await panel
       .getByText("Applicant interview and story bank", { exact: true })
       .click();
@@ -142,12 +169,12 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
         .evaluate((element) => element.closest("label")?.textContent);
       await skipInterview.click();
       await expect
-        .poll(async () =>
-          (await interviewForm.locator("textarea").count())
-            ? await interviewForm
-                .locator("textarea")
-                .evaluate((element) => element.closest("label")?.textContent)
-            : null,
+        .poll(() =>
+          interviewForm
+            .locator("textarea")
+            .evaluateAll(
+              (elements) => elements[0]?.closest("label")?.textContent ?? null,
+            ),
         )
         .not.toBe(previous);
     }
@@ -346,6 +373,27 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await expect(second.page.locator("body")).not.toHaveAttribute(
       "data-submitted",
       "yes",
+    );
+    await second.panel.getByRole("button", { name: "Lock memory" }).click();
+    await second.panel
+      .getByText("Restore encrypted backup", { exact: true })
+      .click();
+    await second.panel
+      .getByLabel("Encrypted backup", { exact: true })
+      .setInputFiles(backup);
+    await second.panel.getByLabel("Backup passphrase").fill(passphrase);
+    await second.panel.getByRole("button", { name: "Preview backup" }).click();
+    await second.panel
+      .getByRole("button", { name: "Restore as separate copy" })
+      .click();
+    await second.panel.locator("#scan").click();
+    await expect(second.panel.locator("#fields")).toContainText(
+      "corrected@example.test",
+    );
+    await expect(second.panel.locator("#fields")).not.toContainText("555-0101");
+    await second.panel.getByRole("button", { name: "Lock memory" }).click();
+    await expect(second.panel.locator("select[name=owner] option")).toHaveCount(
+      2,
     );
   } finally {
     await browser?.close();

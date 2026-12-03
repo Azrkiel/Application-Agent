@@ -9,7 +9,7 @@ First release: one applicant, desktop Chrome, local-first persistence, document 
 M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7; M8 optional after M7. M3 and M4 can proceed in parallel after shared contracts stabilize. Each task gets a small PR, tests, docs, and a reproducible demo; use task IDs in commits. Suggested estimates are engineering effort, not commitments: M0 1–2 days; M1 3–5; M2 4–7; M3 4–7; M4 5–10; M5 4–7; M6 5–8; M7 5–10; M8 8–15. Total 31–56 engineer-days before optional cloud work, contingent on real-site compatibility.
 
 ## M0 — Repository and contracts
-- [ ] AA-001 Bootstrap pnpm workspace, WXT React/TS MV3 extension, shared Zod contracts, strict TS, lint/format and Vitest. Add build, test, lint, typecheck commands. AC: clean checkout builds unpacked extension; CI green.
+- [x] AA-001 Bootstrap pnpm workspace, WXT React/TS MV3 extension, shared Zod contracts, strict TS, lint/format and Vitest. Add build, test, lint, typecheck commands. AC: clean checkout builds unpacked extension; CI green.
 - [x] AA-002 Add Python FastAPI service scaffold, uv dependency lock, Pydantic models, pytest and local docker compose for future Postgres. AC: health endpoint and schema checks; extension can run without service.
 - [x] AA-003 Migrate v0.1 logic/fixtures into new modules; inventory known limitations and regression tests. AC: parity for deterministic field matching, sensitive fields, review, no overwrite, unknown questions; no private fixtures.
 - [x] AA-004 Define shared versioned schemas for facts, sources, spans, application sessions, fields, proposals, clarification, provider jobs and approval. Generate/check JSON schemas across TS/Python. AC: invalid/unknown versions rejected; synthetic roundtrip tests.

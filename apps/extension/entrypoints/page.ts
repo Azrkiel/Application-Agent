@@ -196,11 +196,15 @@ function sameNodes(left: Node[], right: Node[]) {
   );
 }
 
-function* candidates(root: Document | ShadowRoot): Iterable<Candidate> {
+function* candidates(
+  root: Document | ShadowRoot,
+  observe: (root: Document | ShadowRoot) => void,
+): Iterable<Candidate> {
+  observe(root);
   for (const element of root.querySelectorAll("*")) {
     if (element instanceof HTMLElement && element.matches(selector))
       yield element;
-    if (element.shadowRoot) yield* candidates(element.shadowRoot);
+    if (element.shadowRoot) yield* candidates(element.shadowRoot, observe);
   }
 }
 
@@ -286,8 +290,7 @@ function snapshot(element: Candidate, id: string): Row | null {
     unsupported ||
     sensitive(element, name) ||
     members.some((member) => sensitive(member, label(member)));
-  const field: Field = {
-    id,
+  const field: Omit<Field, "id"> = {
     label: name,
     type,
     existingValuePresent: !manualOnly && existing,
@@ -312,7 +315,7 @@ function snapshot(element: Candidate, id: string): Row | null {
     ]),
   ]);
   return {
-    field,
+    field: { ...field, id },
     anchor,
     elements: members,
     context: contextOf(members),
@@ -382,45 +385,108 @@ function fill(row: Row, value: string) {
   return { ok, reason: ok ? "Filled" : "Site changed value; inspect manually" };
 }
 
-function createBridge(): PageBridge {
+function sameRow(row: Row, current: Row) {
+  return (
+    row.anchor === current.anchor &&
+    sameNodes(row.elements, current.elements) &&
+    sameNodes(row.context, current.context) &&
+    row.fingerprint === current.fingerprint
+  );
+}
+
+function createBridge(): PageBridge & {
+  isDirty(expectedScanId: string): boolean;
+} {
   let scanId = "";
   let scannedUrl = "";
-  const rows = new Map<string, Row>();
+  let rows = new Map<string, Row>();
+  let dirty = false;
+  const retired = new Set<string>();
+
+  function collectChanges(records: MutationRecord[]) {
+    if (!records.length) return;
+    dirty = true;
+    const removed = new Set(
+      records.flatMap((record) => Array.from(record.removedNodes)),
+    );
+    if (!removed.size) return;
+    for (const [id, row] of rows) {
+      if (
+        removed.has(row.anchor) ||
+        row.elements.some((node) => removed.has(node)) ||
+        row.context.some((node) => removed.has(node))
+      )
+        retired.add(id);
+    }
+  }
+
+  const observer = new MutationObserver(collectChanges);
+  const observe = (root: Document | ShadowRoot) =>
+    observer.observe(root, {
+      subtree: true,
+      attributes: true,
+      childList: true,
+      characterData: true,
+    });
+  const recordInput = () => {
+    dirty = true;
+  };
+  document.addEventListener("input", recordInput, true);
+  document.addEventListener("change", recordInput, true);
 
   return {
     scan() {
-      rows.clear();
+      collectChanges(observer.takeRecords());
+      observer.disconnect();
+      const samePage = scannedUrl === location.href;
+      const previous = new Map(
+        samePage
+          ? Array.from(rows.values(), (row) => [row.elements[0], row] as const)
+          : [],
+      );
+      const next = new Map<string, Row>();
       scanId = crypto.randomUUID();
       scannedUrl = location.href;
-      for (const element of candidates(document)) {
-        const id = "f" + (rows.size + 1);
-        const row = snapshot(element, id);
-        if (row) rows.set(id, row);
+      for (const element of candidates(document, observe)) {
+        const row = snapshot(element, "");
+        if (!row) continue;
+        const old = previous.get(element);
+        row.field.id =
+          old && !retired.has(old.field.id) && sameRow(old, row)
+            ? old.field.id
+            : "f-" + crypto.randomUUID();
+        next.set(row.field.id, row);
       }
+      rows = next;
+      dirty = false;
+      retired.clear();
       return {
         scanId,
         url: scannedUrl,
         fields: Array.from(rows.values(), (row) => row.field),
       };
     },
+    isDirty(expectedScanId) {
+      collectChanges(observer.takeRecords());
+      return expectedScanId !== scanId || dirty || location.href !== scannedUrl;
+    },
     fill(expectedId, fieldId, value) {
       if (expectedId !== scanId || location.href !== scannedUrl) {
         return { ok: false, reason: "Stale scan" };
       }
+      collectChanges(observer.takeRecords());
       const row = rows.get(fieldId);
       if (!row) return { ok: false, reason: "Rescan" };
 
       const current = snapshot(row.elements[0], fieldId);
       if (
         !current ||
+        retired.has(fieldId) ||
         row.field.sensitive ||
         current.field.sensitive ||
         row.field.existingValuePresent ||
         current.field.existingValuePresent ||
-        row.anchor !== current.anchor ||
-        !sameNodes(row.elements, current.elements) ||
-        !sameNodes(row.context, current.context) ||
-        row.fingerprint !== current.fingerprint
+        !sameRow(row, current)
       )
         return changed;
       return fill(current, value);

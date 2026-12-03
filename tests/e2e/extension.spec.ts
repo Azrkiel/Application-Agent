@@ -66,6 +66,25 @@ test("loads the unpacked extension and scans the synthetic application", async (
     await panel
       .getByRole("checkbox", { name: /Approve this exact answer/ })
       .check();
+    if (!prototype) {
+      await page.evaluate(() => {
+        const label = document.createElement("label");
+        label.textContent = "New application question";
+        label.append(document.createElement("input"));
+        document.querySelector("form")?.append(label);
+      });
+      await expect(
+        panel.getByText("Application fields changed. Scan to refresh."),
+      ).toBeVisible();
+      await panel.locator("#scan").click();
+      await expect(panel.locator("#fields")).toContainText(
+        "New application question",
+      );
+      await expect(
+        panel.getByRole("checkbox", { name: /Approve this exact answer/ }),
+      ).toBeChecked();
+      await expect(page.getByLabel("New application question")).toBeEmpty();
+    }
     await panel.locator("#fill").click();
     await expect(email).toHaveValue("synthetic@example.test");
     await expect(page.getByLabel("Full name")).toBeEmpty();

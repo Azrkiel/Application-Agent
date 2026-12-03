@@ -12,6 +12,7 @@ const frameTargets = new WeakMap<PageScan, Map<string, FieldTarget>>();
 
 export type PageBridge = {
   scan(): Scan;
+  isDirty(expectedScanId: string): boolean;
   fill(scanId: string, fieldId: string, value: string): Result;
 };
 
@@ -37,6 +38,7 @@ function useFrame(
   action:
     | { kind: "probe" }
     | { kind: "scan" }
+    | { kind: "dirty"; scanId: string }
     | { kind: "fill"; scanId: string; fieldId: string; value: string },
 ) {
   try {
@@ -76,6 +78,8 @@ function useFrame(
     if (action.kind === "probe") return true;
     if (action.kind === "scan")
       return globalThis.applicationAgentStarter?.scan();
+    if (action.kind === "dirty")
+      return globalThis.applicationAgentStarter?.isDirty(action.scanId);
     return globalThis.applicationAgentStarter?.fill(
       action.scanId,
       action.fieldId,
@@ -156,6 +160,27 @@ export async function scanPage(): Promise<PageScan> {
   await scanChildren(page);
   await assertCurrentPage(page);
   return page;
+}
+
+export async function scanHasChanges(page: PageScan) {
+  const targets = new Map([[page.documentId, page.scanId]]);
+  for (const target of frameTargets.get(page)?.values() ?? []) {
+    targets.set(target.documentId, target.scanId);
+  }
+  try {
+    await assertCurrentPage(page);
+    for (const [documentId, scanId] of targets) {
+      const [frame] = await chrome.scripting.executeScript({
+        target: { tabId: page.tabId, documentIds: [documentId] },
+        func: useFrame,
+        args: [page.url, { kind: "dirty", scanId }],
+      });
+      if (frame?.result !== false) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 export async function fillApproved(

@@ -1,3 +1,4 @@
+import { ExperienceLibrary } from "../../src/experience";
 import { ApplicationDetection } from "../../src/detection";
 import { ApplicantInterview } from "../../src/applicant";
 import { useEffect, useState, type FormEvent } from "react";
@@ -20,6 +21,7 @@ import {
   assertCurrentPage,
   fillApproved,
   scanPage,
+  scanHasChanges,
   type PageScan,
 } from "../../src/page-client";
 import {
@@ -175,7 +177,7 @@ function UnlockedPanel({
 }) {
   const [memory, setMemory] = useState(() => session.snapshot());
   const [page, setPage] = useState<PageScan | null>(null);
-  const [approved, setApproved] = useState<Set<string>>(new Set());
+  const [approved, setApproved] = useState<Map<string, string>>(new Map());
   const [drafts, setDrafts] = useState<
     Map<string, { scanId: string; revision: number; proposal: Proposal }>
   >(new Map());
@@ -183,6 +185,7 @@ function UnlockedPanel({
   const [status, setStatus] = useState("Open an application and click Scan.");
   const [busy, setBusy] = useState(false);
   const [legacy, setLegacy] = useState(false);
+  const [formChanged, setFormChanged] = useState(false);
 
   useEffect(() => {
     void chrome.storage.local
@@ -195,7 +198,8 @@ function UnlockedPanel({
     if (!page) return;
     function invalidate() {
       setPage(null);
-      setApproved(new Set());
+      setFormChanged(false);
+      setApproved(new Map());
       setDrafts(new Map());
       setSkipped(new Set());
       setStatus("Application changed. Scan the current page.");
@@ -230,6 +234,27 @@ function UnlockedPanel({
     };
   }, [page]);
 
+  useEffect(() => {
+    if (!page || busy || formChanged) return;
+    let closed = false;
+    let pending = false;
+    const timer = window.setInterval(() => {
+      if (pending) return;
+      pending = true;
+      void scanHasChanges(page)
+        .then((changed) => {
+          if (!closed && changed) setFormChanged(true);
+        })
+        .finally(() => {
+          pending = false;
+        });
+    }, 1200);
+    return () => {
+      closed = true;
+      window.clearInterval(timer);
+    };
+  }, [page, busy, formChanged]);
+
   const proposals = (page?.fields ?? []).map((field) => {
     const deterministic = resolve(
       field,
@@ -244,6 +269,24 @@ function UnlockedPanel({
       draft.revision === memory.revision;
     return { field, proposal: validDraft ? draft.proposal : deterministic };
   });
+  const approvalKey = (proposal: Proposal) =>
+    JSON.stringify([
+      memory.revision,
+      proposal.status,
+      proposal.value,
+      proposal.evidence,
+    ]);
+  const isApproved = (proposal: Proposal) =>
+    approved.get(proposal.id) === approvalKey(proposal);
+  function reviewAnswer(proposal: Proposal, checked: boolean) {
+    setApproved((current) => {
+      const next = new Map(current);
+      if (checked) next.set(proposal.id, approvalKey(proposal));
+      else next.delete(proposal.id);
+      return next;
+    });
+  }
+
   const unanswered = proposals.filter(
     ({ field, proposal }) =>
       proposal.status === "unknown" && !skipped.has(field.id),
@@ -253,7 +296,7 @@ function UnlockedPanel({
 
   function invalidateReview() {
     setDrafts(new Map());
-    setApproved(new Set());
+    setApproved(new Map());
   }
 
   async function run<T>(action: () => Promise<T>) {
@@ -419,11 +462,37 @@ function UnlockedPanel({
             id="scan"
             onClick={() =>
               void run(async () => {
-                setPage(null);
-                invalidateReview();
-                setSkipped(new Set());
                 const scanned = await scanPage();
-                await assertCurrentPage(scanned);
+                const sameDocument =
+                  page?.documentId === scanned.documentId &&
+                  page.tabId === scanned.tabId &&
+                  page.scope === scanned.scope;
+                if (sameDocument) {
+                  const ids = new Set(scanned.fields.map(({ id }) => id));
+                  setApproved(
+                    (current) =>
+                      new Map([...current].filter(([id]) => ids.has(id))),
+                  );
+                  setSkipped(
+                    (current) =>
+                      new Set([...current].filter((id) => ids.has(id))),
+                  );
+                  setDrafts(
+                    (current) =>
+                      new Map(
+                        [...current]
+                          .filter(([id]) => ids.has(id))
+                          .map(([id, draft]) => [
+                            id,
+                            { ...draft, scanId: scanned.scanId },
+                          ]),
+                      ),
+                  );
+                } else {
+                  invalidateReview();
+                  setSkipped(new Set());
+                }
+                setFormChanged(false);
                 setPage(scanned);
                 setStatus(`Scanned ${scanned.fields.length} supported fields.`);
               })
@@ -433,7 +502,9 @@ function UnlockedPanel({
           </button>
           <button
             id="fill"
-            disabled={!approved.size || !page}
+            disabled={
+              !page || !proposals.some(({ proposal }) => isApproved(proposal))
+            }
             onClick={() =>
               void run(async () => {
                 if (!page) return;
@@ -443,7 +514,7 @@ function UnlockedPanel({
                     ({ proposal }) =>
                       (proposal.status === "verified" ||
                         proposal.status === "draft") &&
-                      approved.has(proposal.id),
+                      isApproved(proposal),
                   )
                   .map(({ field, proposal }) => {
                     const eligible = new Set(
@@ -458,7 +529,7 @@ function UnlockedPanel({
                     }
                     return proposal;
                   });
-                setApproved(new Set());
+                setApproved(new Map());
                 const { count, firstFailure } = await fillApproved(
                   page,
                   exact,
@@ -479,6 +550,9 @@ function UnlockedPanel({
           >
             Fill approved
           </button>
+          {page && formChanged && (
+            <p role="status">Application fields changed. Scan to refresh.</p>
+          )}
           <section id="fields">
             {proposals.map(({ field, proposal }) => (
               <article key={field.id}>
@@ -508,9 +582,9 @@ function UnlockedPanel({
                     <label>
                       <input
                         type="checkbox"
-                        checked={approved.has(field.id)}
+                        checked={isApproved(proposal)}
                         onChange={(event) =>
-                          toggle(setApproved, field.id, event.target.checked)
+                          reviewAnswer(proposal, event.target.checked)
                         }
                       />{" "}
                       Approve this exact answer
@@ -621,6 +695,7 @@ function UnlockedPanel({
             </button>
           </details>
           <ApplicationDetection />
+          <ExperienceLibrary memory={memory} update={update} />
           <ApplicantInterview memory={memory} update={update} />
           <CandidateSources memory={memory} update={update} />
           <ApplicationMaterials
@@ -641,7 +716,7 @@ function UnlockedPanel({
                   revision: memory.revision,
                 }),
               );
-              toggle(setApproved, proposal.id, false);
+              reviewAnswer(proposal, false);
             }}
           />
           <WrittenArtifacts memory={memory} />

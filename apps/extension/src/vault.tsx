@@ -216,25 +216,28 @@ export function VaultGate({
                   <p>
                     {preview.facts} facts and {preview.documents} documents.
                   </p>
-                  {preview.exists ? (
+                  {preview.exists && (
                     <p>
-                      A vault with this ID already exists. Restoring would
-                      overwrite that vault.
+                      This backup belongs to an existing vault. Restore it as a
+                      separate copy to keep both versions.
                     </p>
-                  ) : (
-                    <button
-                      onClick={() =>
-                        void perform(async () => {
-                          const unlocked = await preview.restore();
-                          if (mounted.current) setSession(unlocked);
-                          else unlocked.lock();
-                          setPreview(undefined);
-                        })
-                      }
-                    >
-                      Restore this vault
-                    </button>
                   )}
+                  <button
+                    onClick={() =>
+                      void perform(async () => {
+                        const unlocked = await (preview.exists
+                          ? preview.restoreAsCopy()
+                          : preview.restore());
+                        if (mounted.current) setSession(unlocked);
+                        else unlocked.lock();
+                        setPreview(undefined);
+                      })
+                    }
+                  >
+                    {preview.exists
+                      ? "Restore as separate copy"
+                      : "Restore this vault"}
+                  </button>
                   <button onClick={() => setPreview(undefined)}>
                     Cancel preview
                   </button>

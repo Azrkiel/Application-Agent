@@ -1,4 +1,5 @@
 import {
+  experienceSchema,
   interviewStateSchema,
   storySchema,
 } from "@application-agent/applicant";
@@ -42,6 +43,7 @@ const memorySchema = z.strictObject({
   spans: z.array(sourceSpanSchema),
   interview: interviewStateSchema.optional(),
   stories: z.array(storySchema).optional(),
+  experiences: z.array(experienceSchema).optional(),
   writingArtifacts: z.array(writingArtifactSchema).max(1000).optional(),
 });
 export type Memory = z.infer<typeof memorySchema>;
@@ -101,7 +103,12 @@ function metadata({
 
 function validateMemory(input: unknown): Memory {
   const memory = memorySchema.parse(input);
-  const entries = [...memory.facts, ...memory.documents, ...memory.spans];
+  const entries = [
+    ...memory.facts,
+    ...memory.documents,
+    ...memory.spans,
+    ...(memory.experiences ?? []),
+  ];
   if (
     (memory.interview && memory.interview.ownerId !== memory.ownerId) ||
     memory.stories?.some((story) => story.ownerId !== memory.ownerId)
@@ -247,6 +254,11 @@ export class MemoryDatabase extends Dexie {
     const envelope = envelopeSchema.parse(JSON.parse(backup));
     const { key, memory } = await unlock(envelope, passphrase);
     const exists = Boolean(await this.vaults.get(memory.ownerId));
+    // Derive the copy's key during preview so the confirmation action never
+    // needs to retain or read the passphrase.
+    const copy = exists
+      ? await prepareRestoreCopy(memory, passphrase)
+      : undefined;
     return {
       ownerId: memory.ownerId,
       facts: memory.facts.length,
@@ -257,8 +269,35 @@ export class MemoryDatabase extends Dexie {
         await this.vaults.add(envelope);
         return new MemorySession(this, envelope, key, memory);
       },
+      restoreAsCopy: async () => {
+        if (!copy) throw new Error("Preview the duplicate backup again.");
+        // Concurrent confirmations attempt to add the same owner key.
+        await this.vaults.add(copy.envelope);
+        return new MemorySession(this, copy.envelope, copy.key, copy.memory);
+      },
     };
   }
+}
+
+async function prepareRestoreCopy(backup: Memory, passphrase: string) {
+  const ownerId = crypto.randomUUID();
+  const memory = validateMemory({
+    ...backup,
+    ownerId,
+    facts: backup.facts.map((fact) => ({ ...fact, ownerId })),
+    documents: backup.documents.map((document) => ({ ...document, ownerId })),
+    spans: backup.spans.map((span) => ({ ...span, ownerId })),
+    interview: backup.interview && { ...backup.interview, ownerId },
+    stories: backup.stories?.map((story) => ({ ...story, ownerId })),
+    experiences: backup.experiences?.map((experience) => ({
+      ...experience,
+      ownerId,
+    })),
+  });
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await derive(passphrase, salt);
+  const envelope = await encrypt(memory, key, encode(salt));
+  return { memory, key, envelope };
 }
 
 export class MemorySession {
