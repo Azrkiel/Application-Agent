@@ -85,5 +85,14 @@ Exit: release candidate only if all critical gates pass.
 - [ ] AA-085 Account export/delete, data-processing disclosures, accessibility/security reviews and incident response.
 Exit: multi-user production readiness independently assessed.
 
+## December 3 partial acceptance
+
+- AA-023/031/033/035. An exact employment-title field reaches normal review with its current source and requires renewed approval after changes. Broader typed fields and clarification and review criteria remain open.
+- AA-044. Four platform-shaped fixtures pass through the generic browser flow. ATS-specific routing and authorized live smoke tests remain open.
+- AA-050/051. Session style notes can be reviewed independently of a writing sample. Persistent voice settings and broader writing criteria remain open.
+- AA-070/072–075. Fresh dependency, provenance, safe-fill, package and performance evidence is available. Desktop toolbar and access prompts, full accessibility, broader accuracy, live ATS and store gates remain open.
+
+[Exact revisions, commands and verification outcomes](docs/VERIFICATION.md#december-3-desktop-continuation)
+
 ## Definition of done
 Code reviewed, unit/integration tests added and passing, no private data, schema and docs updated, error paths exercised, deterministic fixtures, user-facing acceptance demo, release gates respected. A task is not done merely because an agent produced code. Record unsupported behavior explicitly.
