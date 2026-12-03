@@ -1,6 +1,8 @@
 const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
 const words = new Intl.Segmenter("en", { granularity: "word" });
 
+export const STYLE_NOTES_LIMIT = 500;
+
 export function observeVoice(excerpt: string) {
   const sentenceLengths = [...sentences.segment(excerpt)]
     .map(
@@ -27,4 +29,16 @@ export function observeVoice(excerpt: string) {
       .map(([symbol]) => symbol)
       .join(""),
   };
+}
+
+export function formatStyleReview(
+  observations: ReturnType<typeof observeVoice> | undefined,
+  notes: string,
+) {
+  const applicantCorrections = notes.trim().slice(0, STYLE_NOTES_LIMIT);
+  if (!observations && !applicantCorrections) return undefined;
+  return JSON.stringify({
+    observations,
+    applicantCorrections: applicantCorrections || undefined,
+  });
 }

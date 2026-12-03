@@ -30,9 +30,15 @@ import ExtractionWorker from "@application-agent/ingestion/worker?worker";
 import { key, manual, type Proposal } from "./core";
 import type { PageScan } from "./page-client";
 import { applicationId, lookup } from "./vault";
-import { observeVoice } from "./voice-profile";
+import {
+  formatStyleReview,
+  observeVoice,
+  STYLE_NOTES_LIMIT,
+} from "./voice-profile";
 import { WritingRevision } from "./writing-review";
 import writingSkill from "../../../skills/writing/SKILL.md?raw";
+
+const WRITING_SKILL_LABEL = "Application Agent writing skill v1";
 
 type Update = (change: (draft: Memory) => void) => Promise<unknown>;
 function rawDocument(bytes: Uint8Array) {
@@ -396,18 +402,15 @@ export function ApplicationMaterials({
     setDraft(undefined);
     setResult(undefined);
     setResponse("");
+    setStatus("");
     if (selected) invalidateDraft?.(selected.id);
   }
 
   function reviewedPrompt(candidate: NonNullable<typeof currentDraft>) {
     return handoffPrompt(
       candidate.packet,
-      "Application Agent writing skill v1\n" + writingSkill,
-      voice &&
-        JSON.stringify({
-          observations: voice,
-          applicantCorrections: voiceNotes.trim(),
-        }),
+      `${WRITING_SKILL_LABEL}\n${writingSkill}`,
+      formatStyleReview(voice, voiceNotes),
     );
   }
 
@@ -537,7 +540,6 @@ export function ApplicationMaterials({
             value={sampleId}
             onChange={(event) => {
               setSampleId(event.target.value);
-              setVoiceNotes("");
               clearDraft();
             }}
           >
@@ -558,35 +560,40 @@ export function ApplicationMaterials({
           </select>
         </label>
       )}
-      {mode === "outbound" && voice && (
+      {mode === "outbound" && (
         <details>
           <summary>Review writing sample and style</summary>
-          <blockquote>{sampleExcerpt}</blockquote>
-          <dl>
-            <dt>Sentences and paragraphs in this excerpt</dt>
-            <dd>
-              {voice.sentenceCount} sentences · {voice.paragraphCount}{" "}
-              paragraphs
-            </dd>
-            <dt>Words per sentence</dt>
-            <dd>
-              {voice.shortestSentence}–{voice.longestSentence} · average{" "}
-              {voice.averageSentence}
-            </dd>
-            <dt>Distinctive punctuation</dt>
-            <dd>{voice.punctuation || "None observed"}</dd>
-          </dl>
+          {voice && (
+            <>
+              <blockquote>{sampleExcerpt}</blockquote>
+              <dl>
+                <dt>Sentences and paragraphs in this excerpt</dt>
+                <dd>
+                  {voice.sentenceCount} sentences · {voice.paragraphCount}{" "}
+                  paragraphs
+                </dd>
+                <dt>Words per sentence</dt>
+                <dd>
+                  {voice.shortestSentence}–{voice.longestSentence} · average{" "}
+                  {voice.averageSentence}
+                </dd>
+                <dt>Distinctive punctuation</dt>
+                <dd>{voice.punctuation || "None observed"}</dd>
+              </dl>
+            </>
+          )}
           <label>
             Style notes for this handoff (optional)
             <textarea
               value={voiceNotes}
-              maxLength={500}
+              maxLength={STYLE_NOTES_LIMIT}
               onChange={(event) => {
                 setVoiceNotes(event.target.value);
                 clearDraft();
               }}
             />
           </label>
+          <p>The manual ChatGPT handoff includes these style notes.</p>
         </details>
       )}
       <button
@@ -611,7 +618,9 @@ export function ApplicationMaterials({
                 candidate,
               );
             else
-              setStatus("Review the evidence and style sample before sharing.");
+              setStatus(
+                "Review the evidence and style details before sharing.",
+              );
           })
         }
       >
@@ -619,6 +628,7 @@ export function ApplicationMaterials({
       </button>
       {mode === "outbound" && currentDraft && (
         <>
+          <p>{WRITING_SKILL_LABEL}</p>
           <label>
             Review and copy to ChatGPT manually{" "}
             <textarea rows={8} value={reviewedPrompt(currentDraft)} readOnly />
