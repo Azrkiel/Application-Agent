@@ -112,6 +112,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .getByLabel("Document", { exact: true })
       .setInputFiles("tests/fixtures/synthetic-essay.txt");
     await panel.getByLabel("I wrote this essay.").check();
+    await panel.getByLabel(/Allow excerpts from this essay/).check();
     await panel.getByRole("button", { name: "Import document" }).click();
     await expect(panel.getByLabel("Extracted source text")).toHaveValue(
       /The bracket still scraped/,
@@ -210,6 +211,20 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     ).toBeVisible();
     await panel.getByLabel("Draft method").selectOption("outbound");
     await panel
+      .getByLabel("Permitted writing sample")
+      .selectOption({ label: "synthetic-essay.txt" });
+    await panel
+      .getByText("Review writing sample and style", { exact: true })
+      .click();
+    await expect(
+      panel
+        .getByRole("blockquote")
+        .filter({ hasText: "The bracket still scraped." }),
+    ).toBeVisible();
+    await panel
+      .getByLabel("Style notes for this handoff (optional)")
+      .fill("Keep the short opening sentence.");
+    await panel
       .getByRole("button", { name: "Prepare outbound prompt" })
       .click();
     const prompt = await panel
@@ -217,6 +232,12 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .inputValue();
     const packet = JSON.parse(prompt.split("\n\nDATA\n\n").at(-1)!);
     expect(packet.evidence).toHaveLength(1);
+    expect(prompt).toContain("Application Agent writing skill v1");
+    expect(prompt).toContain("Keep the short opening sentence.");
+    expect(packet.writingSamples).toEqual([
+      expect.stringContaining("The bracket still scraped."),
+    ]);
+    expect(packet.evidence[0].quote).toBe("I designed a CAD bracket.");
     expect(prompt).not.toContain("jordan@example.test");
     const pasted = panel.getByLabel("Paste structured response");
     await pasted.fill(
@@ -247,6 +268,30 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await expect(
       panel.getByRole("heading", { name: "Draft for review" }),
     ).toBeVisible();
+
+    await panel
+      .getByText("Revise with confirmed excerpts", { exact: true })
+      .click();
+    const revision = panel
+      .locator("details")
+      .filter({
+        has: panel.getByRole("button", {
+          name: "Validate revision and review exact text",
+        }),
+      })
+      .last();
+    await revision
+      .getByRole("checkbox", { name: "I designed a CAD bracket." })
+      .uncheck();
+    await expect(
+      panel.getByRole("heading", { name: "Draft for review" }),
+    ).toHaveCount(0);
+    await revision
+      .getByRole("checkbox", { name: "I designed a CAD bracket." })
+      .check();
+    await revision
+      .getByRole("button", { name: "Validate revision and review exact text" })
+      .click();
 
     await panel
       .getByRole("button", { name: "Review this answer for fill" })

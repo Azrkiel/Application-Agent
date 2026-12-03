@@ -48,7 +48,11 @@ it("retrieves evidence from 10,000 local facts within the p95 target", () => {
         fieldId: "benchmark",
         label: `Describe project reference fixture${target}`,
       },
-      { assistanceAllowed: true, sharing: "local" },
+      {
+        assistanceAllowed: true,
+        sharing: "local",
+        canonicalKey: "project reference",
+      },
     );
     const duration = performance.now() - start;
     expect(packet.evidence[0]?.factId).toBe(facts[target].id);

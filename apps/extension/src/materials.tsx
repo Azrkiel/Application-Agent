@@ -15,6 +15,7 @@ import {
   offlineProvider,
   prepareDraft,
   validateDraft,
+  wordCount,
 } from "@application-agent/agent-core";
 import {
   deriveResumeCandidates,
@@ -25,6 +26,8 @@ import ExtractionWorker from "@application-agent/ingestion/worker?worker";
 import { key, manual, type Proposal } from "./core";
 import type { PageScan } from "./page-client";
 import { applicationId, lookup } from "./vault";
+import { observeVoice } from "./voice-profile";
+import { WritingRevision } from "./writing-review";
 import writingSkill from "../../../skills/writing/SKILL.md?raw";
 
 type Update = (change: (draft: Memory) => void) => Promise<unknown>;
@@ -318,25 +321,33 @@ export function ApplicationMaterials({
   page,
   assertCurrent,
   onDraft,
+  invalidateDraft,
   update,
 }: {
   memory: Memory;
   page: PageScan | null;
   assertCurrent: () => Promise<unknown>;
   onDraft: (value: Proposal) => void;
+  invalidateDraft?: (fieldId: string) => void;
   update: Update;
 }) {
   const [fieldId, setFieldId] = useState("");
   const [mode, setMode] = useState<"local" | "outbound">("local");
   const [allowed, setAllowed] = useState(false);
   const [draft, setDraft] = useState<ReturnType<typeof prepareDraft>>();
-  const [result, setResult] = useState<ReturnType<typeof validateDraft>>();
+  const [validated, setResult] = useState<{
+    candidate: ReturnType<typeof prepareDraft>;
+    result: ReturnType<typeof validateDraft>;
+  }>();
   const [status, setStatus] = useState("");
   const [response, setResponse] = useState("");
   const [sampleId, setSampleId] = useState("");
+  const [voiceNotes, setVoiceNotes] = useState("");
+  const [revisionEditor, setRevisionEditor] = useState(0);
   const [endpoint, setEndpoint] = useState("http://127.0.0.1:8000/v1/draft");
   const [token, setToken] = useState("");
   const pending = useRef<AbortController | null>(null);
+  const draftAttempt = useRef(0);
   const fields = (page?.fields ?? []).filter(
     (field) =>
       !field.sensitive &&
@@ -345,6 +356,50 @@ export function ApplicationMaterials({
       field.type === "textarea",
   );
   const selected = fields.find((field) => field.id === fieldId);
+  const sampleExcerpt = memory.documents
+    .find(
+      (source) =>
+        source.id === sampleId &&
+        source.ownerId === memory.ownerId &&
+        source.kind === "essay" &&
+        !source.deletedAt &&
+        source.sharingConsent,
+    )
+    ?.text.slice(0, 500);
+  const voice = sampleExcerpt ? observeVoice(sampleExcerpt) : undefined;
+  const artifactDraft =
+    draft && allowed && draft.memoryRevision === memory.revision
+      ? draft
+      : undefined;
+  const currentDraft =
+    selected && artifactDraft?.packet.field.fieldId === selected.id
+      ? artifactDraft
+      : undefined;
+  const result =
+    artifactDraft && validated?.candidate === artifactDraft
+      ? validated.result
+      : undefined;
+
+  function clearDraft() {
+    draftAttempt.current += 1;
+    pending.current?.abort();
+    setDraft(undefined);
+    setResult(undefined);
+    setResponse("");
+    if (selected) invalidateDraft?.(selected.id);
+  }
+
+  function reviewedPrompt(candidate: NonNullable<typeof currentDraft>) {
+    return handoffPrompt(
+      candidate.packet,
+      "Application Agent writing skill v1\n" + writingSkill,
+      voice &&
+        JSON.stringify({
+          observations: voice,
+          applicantCorrections: voiceNotes.trim(),
+        }),
+    );
+  }
 
   useEffect(() => {
     return () => pending.current?.abort();
@@ -364,7 +419,7 @@ export function ApplicationMaterials({
     return prepareDraft(
       memory,
       lookup(page, selected.label),
-      { fieldId: page.scanId + ":" + selected.id, label: selected.label },
+      { fieldId: selected.id, label: selected.label },
       {
         sharing,
         assistanceAllowed: allowed,
@@ -374,24 +429,48 @@ export function ApplicationMaterials({
     );
   }
 
+  function assertEvidence(candidate: ReturnType<typeof prepareDraft>) {
+    const available = new Map(
+      eligibleFacts(memory, lookup(page, candidate.packet.field.label)).map(
+        (fact) => [fact.id, fact],
+      ),
+    );
+    if (
+      candidate.packet.evidence.some((item) => {
+        const fact = available.get(item.factId);
+        return (
+          !fact ||
+          fact.revision !== item.factRevision ||
+          (mode === "outbound" && !fact.sharingConsent)
+        );
+      })
+    )
+      throw Error("The evidence changed or expired. Prepare a fresh draft.");
+  }
+
   async function check(
     text: string,
     candidate: ReturnType<typeof prepareDraft>,
   ) {
+    const attempt = draftAttempt.current;
     await assertCurrent();
     if (
+      attempt !== draftAttempt.current ||
       !selected ||
       !allowed ||
-      candidate.packet.field.fieldId !== page?.scanId + ":" + selected.id
+      candidate.packet.field.fieldId !== selected.id
     ) {
       throw new Error("Scan or selection changed. Prepare a fresh draft.");
     }
+    assertEvidence(candidate);
     const words = selected.label.match(/\b(\d{1,5})\s*[- ]?words?\b/i)?.[1];
     const next = validateDraft(text, candidate, memory, {
       characters: selected.maxLength ?? undefined,
       words: words ? Number(words) : undefined,
     });
-    setResult(next);
+    invalidateDraft?.(selected.id);
+    setResult({ candidate, result: next });
+    setRevisionEditor((version) => version + 1);
     setStatus(next.question ?? "Evidence checked. Review the exact draft.");
   }
 
@@ -404,9 +483,7 @@ export function ApplicationMaterials({
           value={fieldId}
           onChange={(event) => {
             setFieldId(event.target.value);
-            setDraft(undefined);
-            setResult(undefined);
-            setResponse("");
+            clearDraft();
           }}
         >
           <option value="">Choose a scanned question</option>
@@ -424,9 +501,7 @@ export function ApplicationMaterials({
           onChange={(event) => {
             setAllowed(event.target.checked);
             if (!event.target.checked) {
-              pending.current?.abort();
-              setDraft(undefined);
-              setResult(undefined);
+              clearDraft();
             }
           }}
         />{" "}
@@ -438,8 +513,7 @@ export function ApplicationMaterials({
           value={mode}
           onChange={(event) => {
             setMode(event.target.value === "outbound" ? "outbound" : "local");
-            setDraft(undefined);
-            setResult(undefined);
+            clearDraft();
           }}
         >
           <option value="local">Offline evidence draft</option>
@@ -453,14 +527,18 @@ export function ApplicationMaterials({
             value={sampleId}
             onChange={(event) => {
               setSampleId(event.target.value);
-              setDraft(undefined);
-              setResult(undefined);
+              setVoiceNotes("");
+              clearDraft();
             }}
           >
             <option value="">No writing sample</option>
             {memory.documents
               .filter(
-                (source) => source.kind === "essay" && source.sharingConsent,
+                (source) =>
+                  source.ownerId === memory.ownerId &&
+                  source.kind === "essay" &&
+                  !source.deletedAt &&
+                  source.sharingConsent,
               )
               .map((source) => (
                 <option key={source.id} value={source.id}>
@@ -470,11 +548,46 @@ export function ApplicationMaterials({
           </select>
         </label>
       )}
+      {mode === "outbound" && voice && (
+        <details>
+          <summary>Review writing sample and style</summary>
+          <blockquote>{sampleExcerpt}</blockquote>
+          <dl>
+            <dt>Sentences and paragraphs in this excerpt</dt>
+            <dd>
+              {voice.sentenceCount} sentences · {voice.paragraphCount}{" "}
+              paragraphs
+            </dd>
+            <dt>Words per sentence</dt>
+            <dd>
+              {voice.shortestSentence}–{voice.longestSentence} · average{" "}
+              {voice.averageSentence}
+            </dd>
+            <dt>Distinctive punctuation</dt>
+            <dd>{voice.punctuation || "None observed"}</dd>
+          </dl>
+          <label>
+            Style notes for this handoff (optional)
+            <textarea
+              value={voiceNotes}
+              maxLength={500}
+              onChange={(event) => {
+                setVoiceNotes(event.target.value);
+                clearDraft();
+              }}
+            />
+          </label>
+        </details>
+      )}
       <button
         disabled={!selected || !allowed}
         onClick={() =>
           void execute(async () => {
+            const attempt = ++draftAttempt.current;
+            pending.current?.abort();
             await assertCurrent();
+            if (attempt !== draftAttempt.current) return;
+            if (selected) invalidateDraft?.(selected.id);
             const candidate = prepare(mode);
             setDraft(candidate);
             setResult(undefined);
@@ -494,22 +607,21 @@ export function ApplicationMaterials({
       >
         {mode === "local" ? "Draft locally" : "Prepare outbound prompt"}
       </button>
-      {mode === "outbound" && draft && (
+      {mode === "outbound" && currentDraft && (
         <>
           <label>
             Review and copy to ChatGPT manually{" "}
-            <textarea
-              rows={8}
-              value={handoffPrompt(draft.packet, writingSkill)}
-              readOnly
-            />
+            <textarea rows={8} value={reviewedPrompt(currentDraft)} readOnly />
           </label>
           <button
             onClick={() =>
               void execute(async () => {
+                const attempt = draftAttempt.current;
                 await assertCurrent();
+                if (attempt !== draftAttempt.current) return;
+                assertEvidence(currentDraft);
                 await navigator.clipboard.writeText(
-                  handoffPrompt(draft.packet, writingSkill),
+                  reviewedPrompt(currentDraft),
                 );
                 setStatus("Reviewed prompt copied.");
               })
@@ -527,7 +639,7 @@ export function ApplicationMaterials({
           </label>
           <button
             disabled={!response}
-            onClick={() => void execute(() => check(response, draft))}
+            onClick={() => void execute(() => check(response, currentDraft))}
           >
             Validate pasted response
           </button>
@@ -569,13 +681,13 @@ export function ApplicationMaterials({
                       throw new Error("Local API permission was declined.");
                     await assertCurrent();
                     controller.signal.throwIfAborted();
-                    await check(
-                      await apiProvider(endpoint, token).generate(
-                        draft.packet,
-                        controller.signal,
-                      ),
-                      draft,
-                    );
+                    assertEvidence(currentDraft);
+                    const generated = await apiProvider(
+                      endpoint,
+                      token,
+                    ).generate(currentDraft.packet, controller.signal);
+                    controller.signal.throwIfAborted();
+                    await check(generated, currentDraft);
                   } finally {
                     if (pending.current === controller) pending.current = null;
                   }
@@ -591,37 +703,61 @@ export function ApplicationMaterials({
         </>
       )}
       <p role="status">{status}</p>
-      {result?.value && selected && allowed && (
+      {currentDraft && currentDraft.packet.evidence.length > 0 && (
+        <WritingRevision
+          key={currentDraft.packet.field.fieldId + ":" + revisionEditor}
+          packet={currentDraft.packet}
+          initial={result?.evidence ?? []}
+          onEdit={() => {
+            draftAttempt.current += 1;
+            pending.current?.abort();
+            if (selected) invalidateDraft?.(selected.id);
+            setResult(undefined);
+          }}
+          onReview={(revision) =>
+            void execute(() => check(JSON.stringify(revision), currentDraft))
+          }
+        />
+      )}
+      {result?.value && artifactDraft && (
         <article>
           <h3>Draft for review</h3>
           <p>{result.value}</p>
+          <p>
+            {wordCount(result.value)} words · {result.value.length} characters
+          </p>
           <ul>
             {result.evidence.map((item) => (
               <li key={item.factId}>{item.quote}</li>
             ))}
           </ul>
-          <button
-            onClick={() =>
-              void execute(async () => {
-                if (
-                  !draft ||
-                  !result.value ||
-                  memory.revision !== draft.memoryRevision
-                )
-                  throw new Error("Draft is stale.");
-                await assertCurrent();
-                onDraft({
-                  id: selected.id,
-                  status: "draft",
-                  reason: "Draft from confirmed excerpts.",
-                  value: result.value,
-                  evidence: result.evidence.map((item) => item.factId),
-                });
-              })
-            }
-          >
-            Review this answer for fill
-          </button>
+          {selected && currentDraft && (
+            <button
+              onClick={() =>
+                void execute(async () => {
+                  if (
+                    !draft ||
+                    !result.value ||
+                    memory.revision !== draft.memoryRevision
+                  )
+                    throw new Error("Draft is stale.");
+                  const attempt = draftAttempt.current;
+                  await assertCurrent();
+                  if (attempt !== draftAttempt.current) return;
+                  assertEvidence(currentDraft);
+                  onDraft({
+                    id: selected.id,
+                    status: "draft",
+                    reason: "Draft from confirmed excerpts.",
+                    value: result.value,
+                    evidence: result.evidence.map((item) => item.factId),
+                  });
+                })
+              }
+            >
+              Review this answer for fill
+            </button>
+          )}
           <button
             onClick={() =>
               void execute(async () => {
@@ -639,12 +775,15 @@ export function ApplicationMaterials({
                   )
                 )
                   return;
+                const attempt = draftAttempt.current;
                 await assertCurrent();
+                if (attempt !== draftAttempt.current) return;
+                assertEvidence(artifactDraft);
                 const artifact = {
                   id: crypto.randomUUID(),
                   applicationId: id,
                   createdAt: new Date().toISOString(),
-                  question: selected.label,
+                  question: artifactDraft.packet.field.label,
                   value: result.value,
                   evidence: result.evidence.map(({ factId, factRevision }) => ({
                     factId,
