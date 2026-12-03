@@ -62,3 +62,10 @@ discovered → scanned → resolving → review (known/draft/unknown/manual/exis
 
 ## Decisions and tradeoffs
 Local-first reduces cloud exposure and cost; sync adds complexity. Deterministic resolver before AI minimizes latency and hallucinations. No automatic submission. Typed orchestrator over autonomous swarm: smaller trust boundary and reproducible tests. Embeddings are optional, not truth. Manual ChatGPT mode is honest fallback; no unsupported subscription API or memory scraping. Direct API billing separate. Start with generic forms and two simple ATS adapters, then add complex sites with fixtures.
+
+## Development build decisions
+
+- **Vault.** The Chrome panel stores one authenticated encrypted entry per owner in IndexedDB. The entry contains facts, source bytes and spans, interview/story state and approved written artifacts. An in-memory revision and a transactional ciphertext comparison reject stale concurrent writes. Retrieval indexes are currently computed from the decrypted snapshot.
+- **Drafts.** The production providers return a bounded one-field packet. Current validation accepts only exact confirmed evidence excerpts in their original order within the response, or an explicit abstention. Structured ChatGPT paste and the optional loopback API go through the same validator. Essay samples and the writing skill guide selection without supplying factual authority.
+- **Browser.** Explicit scanning injects a packaged bridge through Chrome scripting. Each approved field remains bound to its scanned element, document, application URL and the vault revision. Native controls in open shadow roots and accessible same-origin frames have separate identity checks. Optional ATS badge detection uses only recognized job URLs.
+- **Distribution.** The WXT production build runs without Python. The optional API uses a separate server-side provider key and a loopback authorization token. The Chrome ZIP contains the unpacked manifest at its root and uses fixed archive metadata for repeatable packaging.

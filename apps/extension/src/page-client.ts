@@ -7,6 +7,8 @@ export type PageScan = Scan & {
   scope: string;
 };
 type Result = { ok: boolean; reason: string };
+type FieldTarget = { documentId: string; scanId: string; fieldId: string };
+const frameTargets = new WeakMap<PageScan, Map<string, FieldTarget>>();
 
 export type PageBridge = {
   scan(): Scan;
@@ -30,6 +32,110 @@ export async function assertCurrentPage(page: PageScan) {
   }
 }
 
+function useFrame(
+  topUrl: string,
+  action:
+    | { kind: "probe" }
+    | { kind: "scan" }
+    | { kind: "fill"; scanId: string; fieldId: string; value: string },
+) {
+  try {
+    const top = window.top;
+    if (!top || top.location.href !== topUrl) return;
+    const origin = top.location.origin;
+    if (top !== window) {
+      for (let frame: Window = window; frame !== top; frame = frame.parent) {
+        const host = frame.frameElement;
+        if (
+          frame.location.origin !== origin ||
+          !host ||
+          host.getBoundingClientRect().width <= 1 ||
+          host.getBoundingClientRect().height <= 1
+        )
+          return;
+        for (let element: Element | null = host; element; ) {
+          const style =
+            element.ownerDocument.defaultView?.getComputedStyle(element);
+          if (
+            !style ||
+            style.visibility !== "visible" ||
+            style.opacity === "0" ||
+            element.matches("[hidden], [inert], [aria-hidden='true' i]")
+          )
+            return;
+          const root = element.getRootNode();
+          element =
+            element.assignedSlot ??
+            element.parentElement ??
+            (root.nodeType === Node.DOCUMENT_FRAGMENT_NODE && "host" in root
+              ? (root as ShadowRoot).host
+              : null);
+        }
+      }
+    } else if (action.kind === "probe") return;
+    if (action.kind === "probe") return true;
+    if (action.kind === "scan")
+      return globalThis.applicationAgentStarter?.scan();
+    return globalThis.applicationAgentStarter?.fill(
+      action.scanId,
+      action.fieldId,
+      action.value,
+    );
+  } catch {
+    // A foreign or sandboxed frame can deny access to its ancestors.
+    return;
+  }
+}
+
+async function scanChildren(page: PageScan) {
+  let eligible: chrome.scripting.InjectionResult<ReturnType<typeof useFrame>>[];
+  try {
+    eligible = await chrome.scripting.executeScript({
+      target: { tabId: page.tabId, allFrames: true },
+      func: useFrame,
+      args: [page.url, { kind: "probe" }],
+    });
+  } catch {
+    // Chrome can reject all-frame injections if a frame is inaccessible.
+    return;
+  }
+  const targets = new Map<string, FieldTarget>();
+  for (const frame of eligible) {
+    if (frame.result !== true || !frame.documentId || frame.frameId === 0)
+      continue;
+    const target = { tabId: page.tabId, documentIds: [frame.documentId] };
+    try {
+      await chrome.scripting.executeScript({ target, files: ["page.js"] });
+      const [injection] = await chrome.scripting.executeScript({
+        target,
+        func: useFrame,
+        args: [page.url, { kind: "scan" }],
+      });
+      const child = injection?.result;
+      if (
+        !child ||
+        typeof child !== "object" ||
+        !("fields" in child) ||
+        injection.documentId !== frame.documentId ||
+        injection.frameId !== frame.frameId
+      )
+        continue;
+      for (const field of child.fields) {
+        const id = "frame-" + frame.frameId + "-" + field.id;
+        targets.set(id, {
+          documentId: frame.documentId,
+          scanId: child.scanId,
+          fieldId: field.id,
+        });
+        page.fields.push({ ...field, id });
+      }
+    } catch {
+      // Frames can navigate while a scan is running. Keep the available fields.
+    }
+  }
+  frameTargets.set(page, targets);
+}
+
 export async function scanPage(): Promise<PageScan> {
   const tab = await activeTab();
   const target = { tabId: tab.id };
@@ -41,12 +147,15 @@ export async function scanPage(): Promise<PageScan> {
   if (!result?.result || !result.documentId)
     throw Error("Could not scan this application.");
   const scope = await applicationScope(result.result.url);
-  return {
+  const page = {
     ...result.result,
     tabId: tab.id,
     documentId: result.documentId,
     scope,
   };
+  await scanChildren(page);
+  await assertCurrentPage(page);
+  return page;
 }
 
 export async function fillApproved(
@@ -72,14 +181,28 @@ export async function fillApproved(
         break;
       }
 
-      const [result] = await chrome.scripting.executeScript({
-        target: { tabId: page.tabId, documentIds: [page.documentId] },
-        func: (scanId, fieldId, value) =>
-          globalThis.applicationAgentStarter?.fill(scanId, fieldId, value),
-        args: [page.scanId, proposal.id, proposal.value],
+      const frame = frameTargets.get(page)?.get(proposal.id);
+      const [injection] = await chrome.scripting.executeScript({
+        target: {
+          tabId: page.tabId,
+          documentIds: [frame?.documentId ?? page.documentId],
+        },
+        func: useFrame,
+        args: [
+          page.url,
+          {
+            kind: "fill",
+            scanId: frame?.scanId ?? page.scanId,
+            fieldId: frame?.fieldId ?? proposal.id,
+            value: proposal.value,
+          },
+        ],
       });
-      if (result?.result?.ok) count++;
-      else firstFailure ??= result?.result?.reason ?? "Rescan the page.";
+      const result = injection?.result;
+      if (result && typeof result === "object" && "ok" in result) {
+        if (result.ok) count++;
+        else firstFailure ??= result.reason;
+      } else firstFailure ??= "Rescan the page.";
     } catch {
       firstFailure ??= "Could not reach the scanned document. Rescan the page.";
     }

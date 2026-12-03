@@ -1,3 +1,4 @@
+import { ApplicationDetection } from "../../src/detection";
 import { ApplicantInterview } from "../../src/applicant";
 import { useEffect, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -619,6 +620,7 @@ function UnlockedPanel({
               Delete vault
             </button>
           </details>
+          <ApplicationDetection />
           <ApplicantInterview memory={memory} update={update} />
           <CandidateSources memory={memory} update={update} />
           <ApplicationMaterials

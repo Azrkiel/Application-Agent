@@ -132,6 +132,28 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await expect(
       panel.getByText("Answer confirmed and saved.", { exact: true }),
     ).toBeVisible();
+    const skipInterview = interviewForm.getByRole("button", {
+      name: "Skip",
+      exact: true,
+    });
+    for (let step = 0; step < 20 && (await skipInterview.count()); step++) {
+      const previous = await interviewForm
+        .locator("textarea")
+        .evaluate((element) => element.closest("label")?.textContent);
+      await skipInterview.click();
+      await expect
+        .poll(async () =>
+          (await interviewForm.locator("textarea").count())
+            ? await interviewForm
+                .locator("textarea")
+                .evaluate((element) => element.closest("label")?.textContent)
+            : null,
+        )
+        .not.toBe(previous);
+    }
+    await expect(
+      panel.getByText("There are no unanswered interview questions."),
+    ).toBeVisible();
 
     await panel.locator("#scan").click();
     const fields = panel.locator("#fields");

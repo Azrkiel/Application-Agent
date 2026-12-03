@@ -1,26 +1,56 @@
 # Application Agent
 
-A local-first, evidence-grounded Chrome extension for job and internship applications. Import a résumé, essays, and personal notes; confirm facts; detect application fields; draft and review answers; retain confirmed information for future applications.
+Application Agent is a local-first Chrome extension for job applications. It stores information you confirm in an encrypted vault and proposes answers you can review against their source. You decide which eligible answers to fill and submit the application yourself.
 
-**Product rule:** If the applicant has not supplied evidence, say "I do not know" and ask one specific question. Never invent achievements, metrics, experience, motives, dates, eligibility, or qualifications.
+## Install the development build
 
-## Start here
+Use desktop Chrome or Chromium, Node.js 24, and pnpm 11.25.0. Python and uv are needed for the optional API and repository tests.
 
-- [BUILD_PLAN.md](BUILD_PLAN.md): ordered implementation backlog and acceptance criteria.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): component boundaries, database design, agent and browser contracts.
-- [docs/AGENT_SPEC.md](docs/AGENT_SPEC.md): evidence, clarification, writing, tailoring and interview workflows.
-- [docs/SECURITY_AND_TESTING.md](docs/SECURITY_AND_TESTING.md): threat model, release gates, evaluation and testing.
-- [AGENTS.md](AGENTS.md): instructions for coding agents working on this repository.
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+```
 
-## Status
+1. Open `chrome://extensions` and enable **Developer mode**.
+2. Choose **Load unpacked** and select `apps/extension/.output/chrome-mv3`. If you have the Chrome ZIP from CI, unzip it and select the directory containing `manifest.json`.
+3. Click **Application Agent** on Chrome's toolbar, then create and unlock an encrypted vault. Keep the passphrase and an encrypted backup somewhere you can recover them.
+4. Import a résumé and any essay you wrote. Confirm résumé excerpts one at a time and choose what question each excerpt answers. Use the interview and story bank to record details your documents omit.
+5. Open the application page and click the extension toolbar icon to grant access. In the side panel, select **Scan page**. Review each proposed value and check the box for each exact answer you want to fill.
+6. Use **Draft a written response** for eligible text areas or **Tailor and export a résumé** to review a role-fit and interview pack and download the approved résumé in PDF or DOCX.
 
-Initial engineering plan and prototype migration. Production features are planned, not completed. See the build plan for the source of truth on milestones.
+Try the extension with the synthetic fixture before using it on an application.
 
-## Integration
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1 --directory prototype
+```
 
-ChatGPT subscription mode is a user-controlled prompt handoff, not an API or direct memory integration. Automated model requests require separately authorized API access and billing. The application maintains its own user-controlled knowledge base.
+Open `http://127.0.0.1:8765/demo-application.html`. The synthetic résumé and essay are in `tests/fixtures`.
 
-## Privacy
+## Privacy and provider choices
 
-This repository is public. Never commit real applicant résumés, essays, profile exports, transcripts, API keys, cookies, or production records. Only synthetic fixtures belong in Git. Applicants retain control of all writes, reuse decisions and final submission.
+The extension uses an encrypted IndexedDB vault. It keeps confirmed facts, documents and backups protected with a passphrase. It locks on demand or after inactivity. Losing the passphrase makes an encrypted backup unrecoverable. A device or Chrome session with access to an unlocked vault can access its contents.
 
+The extension requests access to the active tab when you use the toolbar action. The optional API requests loopback access when you choose to send a reviewed evidence packet. Chrome keeps this optional permission until you revoke it in the extension settings. Optional job-page badges request permissions separately for each supported ATS family and use only the URL. You can revoke badge permissions from the side panel.
+
+Offline response drafts select literal confirmed excerpts. The manual handoff provides a prompt you can review and paste into ChatGPT, then validates the structured response on import. The optional [loopback API](apps/api/README.md) requires a separately authorized provider key on the server. A ChatGPT subscription is sufficient only for the manual workflow. Review all outgoing text, since data sent to a provider becomes subject to that provider's retention policies.
+
+Use the extension's backup and deletion controls to manage local data. Deleting a vault leaves independently saved backup files and data already sent to providers in place. This public repository uses synthetic applicant data exclusively.
+
+## Development status
+
+This branch contains a working development build with verified synthetic workflows. See the [verification report](docs/VERIFICATION.md) and the [task ledger](BUILD_PLAN.md) for supported controls, open milestones and pending release gates.
+
+```sh
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm --filter @application-agent/contracts schema:check
+pnpm build
+pnpm exec playwright install chromium
+pnpm test:e2e
+cd apps/api
+uv sync --locked
+uv run --locked pytest
+```
+
+[Architecture](docs/ARCHITECTURE.md) · [Agent specification](docs/AGENT_SPEC.md) · [Security and testing](docs/SECURITY_AND_TESTING.md) · [Repository instructions](AGENTS.md)

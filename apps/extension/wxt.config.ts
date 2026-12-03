@@ -1,4 +1,5 @@
 import { defineConfig } from "wxt";
+import { ATS_PLATFORMS } from "./src/ats";
 
 export default defineConfig({
   modules: ["@wxt-dev/module-react"],
@@ -10,7 +11,10 @@ export default defineConfig({
       extension_pages:
         "default-src 'self'; script-src 'self'; worker-src 'self'; connect-src 'self' http://127.0.0.1:*; style-src 'self'; object-src 'none'; base-uri 'none'",
     },
-    optional_host_permissions: ["http://127.0.0.1/*"],
+    optional_host_permissions: [
+      "http://127.0.0.1/*",
+      ...Object.values(ATS_PLATFORMS).flatMap(({ origins }) => [...origins]),
+    ],
     action: { default_title: "Application Agent" },
   },
 });
