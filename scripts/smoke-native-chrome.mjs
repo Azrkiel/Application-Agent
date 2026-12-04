@@ -363,5 +363,5 @@ try {
   cdp?.close();
   browser.kill("SIGTERM");
   await stopped;
-  await rm(profile, { recursive: true, force: true });
+  await rm(profile, { recursive: true, force: true, maxRetries: 5 });
 }
