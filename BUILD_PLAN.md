@@ -108,5 +108,9 @@ Exit: multi-user production readiness independently assessed.
 
 - AA-010. An unlocked session now blocks export, update, and deletion after the persisted encrypted envelope changes. A regression covers a changed revision with identical ciphertext and verifies that the stored row stays intact. Broader schema upgrade and repository interface coverage remain open. [Cloud verification](docs/VERIFICATION.md#december-3-cloud-continuation)
 
+## December 4 native toolbar acceptance
+
+- AA-040. Native Linux Chrome passed toolbar-only access after restart and an in-place unpacked upgrade. A same-URL reload retired approval, and a second tab needed its own temporary grant and approval. Isolated Windows acceptance remains open. [Verification](docs/VERIFICATION.md#december-4-native-toolbar-acceptance)
+
 ## Definition of done
 Code reviewed, unit/integration tests added and passing, no private data, schema and docs updated, error paths exercised, deterministic fixtures, user-facing acceptance demo, release gates respected. A task is not done merely because an agent produced code. Record unsupported behavior explicitly.
