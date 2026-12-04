@@ -1,25 +1,31 @@
 import asyncio
 import hashlib
+import json
 import os
 import re
 import secrets
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
+from pathlib import Path
 from time import monotonic
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx2
 from fastapi import APIRouter, FastAPI, HTTPException, Request, Response
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from starlette.requests import ClientDisconnect
+
+from .chatgpt import CALLBACK_PATH, RESOURCE, ChatGPTSession, identity_lock
 
 MAX_BODY_BYTES = 32_768
 MAX_OUTPUT_CHARS = 16_384
 CACHE_SECONDS = 300
 CACHE_LIMIT = 64
-OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses"
+OPENAI_RESPONSES_URL = RESOURCE + "/responses"
+MAX_STREAM_BYTES = 262_144
 
 TextId = Annotated[str, Field(min_length=1, max_length=128)]
 
@@ -63,9 +69,11 @@ class DraftResponse(DraftModel):
 
 class DraftConfig(DraftModel):
     token: SecretStr
-    api_key: SecretStr
+    provider: Literal["chatgpt", "api-key"] = "chatgpt"
+    api_key: SecretStr | None = None
     origin: str | None = None
-    model: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_.:-]{1,100}$")] = "gpt-4.1-mini"
+    model: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_.:-]{1,100}$")] | None = None
+    chatgpt_state: Path | None = None
     max_output_tokens: Annotated[int, Field(ge=256, le=4096)] = 1600
     timeout_seconds: Annotated[float, Field(ge=0.1, le=120)] = 25
     rate_limit_retries: Annotated[int, Field(ge=0, le=2)] = 1
@@ -75,25 +83,30 @@ def config_from_environment() -> DraftConfig | None:
     token = os.getenv("APPLICATION_AGENT_DRAFT_TOKEN")
     if token is None:
         return None
-    key = os.getenv("OPENAI_API_KEY", "")
+    provider = os.getenv("APPLICATION_AGENT_DRAFT_PROVIDER", "chatgpt")
+    key = os.getenv("OPENAI_API_KEY", "") if provider == "api-key" else ""
     origin = os.getenv("APPLICATION_AGENT_EXTENSION_ORIGIN")
-    if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", token) or not re.fullmatch(r"[!-~]+", key):
-        raise RuntimeError("Drafting requires a random local token and OPENAI_API_KEY")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", token):
+        raise RuntimeError("Drafting requires a random local token")
+    if provider == "api-key" and not re.fullmatch(r"[!-~]+", key):
+        raise RuntimeError("The api-key provider requires OPENAI_API_KEY")
     if origin is not None and not re.fullmatch(r"chrome-extension://[a-p]{32}", origin):
         raise RuntimeError("Invalid APPLICATION_AGENT_EXTENSION_ORIGIN")
 
     try:
         return DraftConfig(
             token=SecretStr(token),
-            api_key=SecretStr(key),
+            provider=provider,
+            api_key=SecretStr(key) if key else None,
             origin=origin,
-            model=os.getenv("APPLICATION_AGENT_OPENAI_MODEL", "gpt-4.1-mini"),
+            model=os.getenv("APPLICATION_AGENT_OPENAI_MODEL"),
+            chatgpt_state=Path(state) if (state := os.getenv("APPLICATION_AGENT_CHATGPT_STATE")) else None,
             max_output_tokens=int(os.getenv("APPLICATION_AGENT_DRAFT_MAX_TOKENS", "1600")),
             timeout_seconds=float(os.getenv("APPLICATION_AGENT_DRAFT_TIMEOUT", "25")),
             rate_limit_retries=int(os.getenv("APPLICATION_AGENT_DRAFT_429_RETRIES", "1")),
         )
     except ValueError:
-        raise RuntimeError("Invalid draft model, token budget, timeout, or retry configuration") from None
+        raise RuntimeError("Invalid draft provider, model, token budget, timeout, or retry configuration") from None
 
 
 INSTRUCTIONS = (
@@ -113,6 +126,7 @@ class CachedDraft:
     digest: bytes
     expires_at: float
     output: str
+    revision: int
 
 
 @dataclass
@@ -121,8 +135,16 @@ class DraftService:
     client: httpx2.AsyncClient
     completed: dict[UUID, CachedDraft]
     pending: set[UUID]
+    chatgpt: ChatGPTSession | None = None
 
-    async def draft(self, packet: DraftRequest, key: UUID) -> DraftResponse:
+    async def draft(
+        self, packet: DraftRequest, key: UUID, connection_id: str | None = None,
+    ) -> DraftResponse:
+        if self.chatgpt:
+            if connection_id is not None and self.chatgpt.connection_id != connection_id:
+                raise HTTPException(409, "chatgpt_connection_changed")
+            self.chatgpt.require_plan()
+        revision = self.chatgpt.revision if self.chatgpt else 0
         wire = packet.model_dump_json(exclude_unset=True)
         digest = hashlib.sha256(wire.encode()).digest()
         now = monotonic()
@@ -130,7 +152,7 @@ class DraftService:
             del self.completed[expired]
 
         cached = self.completed.get(key)
-        if cached:
+        if cached and cached.revision == revision:
             if cached.digest != digest:
                 raise HTTPException(409, "idempotency_key_conflict")
             return DraftResponse(output=cached.output)
@@ -142,7 +164,7 @@ class DraftService:
         self.pending.add(key)
         try:
             async with asyncio.timeout(self.config.timeout_seconds):
-                output = await self.request_response(wire)
+                output = await self.request_response(wire, revision)
         except (TimeoutError, httpx2.TimeoutException):
             raise HTTPException(504, "provider_timeout") from None
         except httpx2.RequestError:
@@ -150,15 +172,15 @@ class DraftService:
         finally:
             self.pending.remove(key)
 
+        if self.chatgpt and self.chatgpt.revision != revision:
+            raise HTTPException(409, "chatgpt_connection_changed")
         if len(self.completed) >= CACHE_LIMIT:
             del self.completed[next(iter(self.completed))]
-        self.completed[key] = CachedDraft(digest, monotonic() + CACHE_SECONDS, output)
+        self.completed[key] = CachedDraft(digest, monotonic() + CACHE_SECONDS, output, revision)
         return DraftResponse(output=output)
 
-    async def request_response(self, wire: str) -> str:
+    async def request_response(self, wire: str, revision: int) -> str:
         payload = {
-            "model": self.config.model,
-            "max_output_tokens": self.config.max_output_tokens,
             "store": False,
             "instructions": INSTRUCTIONS,
             "input": wire,
@@ -171,8 +193,32 @@ class DraftService:
                 },
             },
         }
+        if self.chatgpt:
+            headers, model = await self.chatgpt.authorize_draft(revision, self.config.model)
+            payload.update(model=model, stream=True, input=[{"role": "user", "content": wire}])
+            async with self.client.stream(
+                "POST", OPENAI_RESPONSES_URL, headers=headers, json=payload,
+            ) as response:
+                if response.status_code == 401:
+                    if self.chatgpt.revision == revision:
+                        self.chatgpt.reauth = True
+                    raise HTTPException(401, "chatgpt_sign_in_required")
+                if response.status_code == 403:
+                    raise HTTPException(403, "chatgpt_plan_not_available")
+                if response.status_code == 429:
+                    raise HTTPException(429, "chatgpt_plan_usage_unavailable")
+                if response.status_code != 200:
+                    raise HTTPException(503, "provider_unavailable")
+                return await extract_stream(response)
+        payload.update(
+            model=self.config.model or "gpt-4.1-mini",
+            max_output_tokens=self.config.max_output_tokens,
+        )
+        if self.config.api_key is None:
+            raise HTTPException(503, "drafting_disabled")
+        headers = {"Authorization": f"Bearer {self.config.api_key.get_secret_value()}"}
         for attempt in range(self.config.rate_limit_retries + 1):
-            response = await self.client.post(OPENAI_RESPONSES_URL, json=payload)
+            response = await self.client.post(OPENAI_RESPONSES_URL, headers=headers, json=payload)
             if response.status_code != 429:
                 break
             retry_after = response.headers.get("Retry-After", "")
@@ -186,13 +232,53 @@ class DraftService:
                 )
         if response.status_code != 200:
             raise HTTPException(503, "provider_unavailable")
-        return extract_output(response)
+        try:
+            body = response.json()
+        except ValueError:
+            raise HTTPException(502, "invalid_provider_response") from None
+        return extract_output(body)
 
 
-def extract_output(response: httpx2.Response) -> str:
+async def extract_stream(response: httpx2.Response) -> str:
+    size = 0
+    buffer = b""
+    event_data: list[bytes] = []
     try:
-        body = response.json()
-        if body["status"] != "completed":
+        async for chunk in response.aiter_bytes():
+            size += len(chunk)
+            if size > MAX_STREAM_BYTES:
+                break
+            lines = (buffer + chunk).split(b"\n")
+            buffer = lines.pop()
+            for line in lines:
+                line = line.removesuffix(b"\r")
+                if line.startswith(b"data:"):
+                    event_data.append(line[5:].removeprefix(b" "))
+                if line or not event_data:
+                    continue
+                event = json.loads(b"\n".join(event_data))
+                event_data.clear()
+                kind = event.get("type")
+                if kind == "response.completed":
+                    return extract_output(event["response"])
+                if kind in {"response.failed", "response.incomplete", "error"}:
+                    error = event.get("response", {}).get("error") or event
+                    if error.get("code") == "subscription_sharing_user_not_eligible":
+                        raise HTTPException(403, "chatgpt_plan_not_available")
+                    if error.get("code") in {
+                        "subscription_sharing_usage_limit_exceeded",
+                        "subscription_sharing_usage_unavailable",
+                    }:
+                        raise HTTPException(429, "chatgpt_plan_usage_unavailable")
+                    raise HTTPException(502, "invalid_provider_response")
+    except (KeyError, ValueError, AttributeError, TypeError):
+        pass
+    raise HTTPException(502, "invalid_provider_response")
+
+
+def extract_output(body: object) -> str:
+    try:
+        if not isinstance(body, dict) or body["status"] != "completed":
             raise ValueError
         messages = [item for item in body["output"] if item["type"] == "message"]
         content = [part for message in messages for part in message["content"]]
@@ -214,15 +300,19 @@ def draft_lifespan(config: DraftConfig | None, transport: httpx2.AsyncBaseTransp
         if config is None:
             yield
             return
+        state_path = None
+        if config.provider == "chatgpt":
+            state_path = config.chatgpt_state or Path.home() / ".config/application-agent/chatgpt.json"
         async with httpx2.AsyncClient(
-            headers={"Authorization": f"Bearer {config.api_key.get_secret_value()}"},
             timeout=config.timeout_seconds,
             trust_env=False,
             follow_redirects=False,
             transport=transport,
         ) as client:
-            app.state.draft_service = DraftService(config, client, {}, set())
-            yield
+            with identity_lock(state_path) if state_path else nullcontext():
+                chatgpt = ChatGPTSession(state_path, client) if state_path else None
+                app.state.draft_service = DraftService(config, client, {}, set(), chatgpt)
+                yield
 
     return lifespan
 
@@ -250,17 +340,22 @@ async def wait_for_disconnect(request: Request) -> None:
         pass
 
 
-@router.post("/v1/draft", response_model=DraftResponse)
-async def draft(request: Request, response: Response) -> DraftResponse:
-    response.headers["Cache-Control"] = "no-store"
+def loopback_host(request: Request) -> str:
+    host = request.headers.get("host", "")
+    if (
+        not re.fullmatch(r"127\.0\.0\.1(?::[0-9]{1,5})?", host)
+        or request.client is None
+        or request.client.host != "127.0.0.1"
+    ):
+        raise HTTPException(403, "loopback_required")
+    return host
+
+
+def local_service(request: Request) -> DraftService:
     service: DraftService | None = request.app.state.draft_service
     if service is None:
         raise HTTPException(503, "drafting_disabled")
-    host = request.headers.get("host", "")
-    if not re.fullmatch(r"127\.0\.0\.1(?::[0-9]{1,5})?", host):
-        raise HTTPException(403, "loopback_required")
-    if request.client is None or request.client.host != "127.0.0.1":
-        raise HTTPException(403, "loopback_required")
+    loopback_host(request)
     origin = request.headers.get("origin")
     if origin is not None and origin != service.config.origin:
         raise HTTPException(403, "origin_denied")
@@ -268,6 +363,69 @@ async def draft(request: Request, response: Response) -> DraftResponse:
     expected = f"Bearer {service.config.token.get_secret_value()}".encode("ascii")
     if not secrets.compare_digest(authorization, expected):
         raise HTTPException(401, "local_token_required")
+    return service
+
+
+@router.post("/v1/provider/status")
+async def provider_status(request: Request, response: Response):
+    service = local_service(request)
+    response.headers["Cache-Control"] = "no-store"
+    return service.chatgpt.status() if service.chatgpt else {"provider": "api-key", "state": "connected"}
+
+
+@router.post("/v1/chatgpt/connect")
+async def connect_chatgpt(request: Request, response: Response):
+    service = local_service(request)
+    if not service.chatgpt:
+        raise HTTPException(409, "chatgpt_provider_disabled")
+    response.headers["Cache-Control"] = "no-store"
+    redirect = "http://" + loopback_host(request) + CALLBACK_PATH
+    return {"url": await service.chatgpt.begin(redirect)}
+
+
+@router.post("/v1/chatgpt/disconnect")
+async def disconnect_chatgpt(request: Request, response: Response):
+    service = local_service(request)
+    if not service.chatgpt:
+        raise HTTPException(409, "chatgpt_provider_disabled")
+    revoked = await service.chatgpt.disconnect()
+    service.completed.clear()
+    response.headers["Cache-Control"] = "no-store"
+    return {**service.chatgpt.status(), "remoteRevocationConfirmed": revoked}
+
+
+@router.get(CALLBACK_PATH, include_in_schema=False)
+async def chatgpt_callback(request: Request):
+    redirect = "http://" + loopback_host(request) + CALLBACK_PATH
+    service: DraftService | None = request.app.state.draft_service
+    if service is None or service.chatgpt is None:
+        raise HTTPException(503, "chatgpt_provider_disabled")
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+    try:
+        await service.chatgpt.finish(redirect, request.query_params)
+    except HTTPException as error:
+        return PlainTextResponse(
+            "ChatGPT sign-in could not complete. Return to Application Agent and try again.",
+            status_code=error.status_code, headers=headers,
+        )
+    service.completed.clear()
+    return PlainTextResponse(
+        "Return to Application Agent and select Check connection.",
+        headers=headers,
+    )
+
+
+@router.post("/v1/draft", response_model=DraftResponse)
+async def draft(request: Request, response: Response) -> DraftResponse:
+    response.headers["Cache-Control"] = "no-store"
+    service = local_service(request)
+    provider = request.headers.get("x-application-agent-provider")
+    if provider and provider != service.config.provider:
+        raise HTTPException(409, "draft_provider_changed")
+    connection_id = (
+        request.headers.get("x-application-agent-connection", "")
+        if provider == "chatgpt" else None
+    )
 
     raw_key = request.headers.get("idempotency-key", "")
     try:
@@ -281,7 +439,7 @@ async def draft(request: Request, response: Response) -> DraftResponse:
     except ClientDisconnect:
         raise HTTPException(499, "draft_cancelled") from None
 
-    job = asyncio.create_task(service.draft(packet, key))
+    job = asyncio.create_task(service.draft(packet, key, connection_id))
     disconnect = asyncio.create_task(wait_for_disconnect(request))
     try:
         await asyncio.wait({job, disconnect}, return_when=asyncio.FIRST_COMPLETED)

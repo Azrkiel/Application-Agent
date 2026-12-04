@@ -43,6 +43,7 @@ import {
   WrittenArtifacts,
 } from "../../src/materials";
 import { FactReuseEditor } from "../../src/fact-reuse";
+import { useDraftConnection } from "../../src/draft-connection";
 import "./panel.css";
 
 type ReviewedAnswer = {
@@ -343,6 +344,7 @@ function UnlockedPanel({
   const [memory, setMemory] = useState(() => session.snapshot());
   const [page, setPage] = useState<PageScan | null>(null);
   const [rejected, setRejected] = useState<Map<string, string>>(new Map());
+  const draftConnection = useDraftConnection();
   const [approved, setApproved] = useState<Map<string, string>>(new Map());
   const [drafts, setDrafts] = useState<
     Map<string, { scanId: string; revision: number; proposal: Proposal }>
@@ -1071,6 +1073,7 @@ function UnlockedPanel({
             memory={memory}
             update={update}
             page={page}
+            draftConnection={draftConnection}
             conflictingFieldIds={
               new Set(
                 proposals

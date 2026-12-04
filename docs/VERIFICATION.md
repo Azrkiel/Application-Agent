@@ -319,3 +319,21 @@ Ubuntu 24.04.5 LTS used Node 24.22.3, pnpm 11.25.0, Chrome for Testing 145.0.763
 The stock Playwright Noble image pulled, then the Docker VFS driver ran out of space creating the container. Removing that test image freed space for Ubuntu 24.04.5 LTS with Playwright-managed Chromium, its headless shell and FFmpeg on a mounted cache. The Ubuntu dependency install succeeded after creating the container's CA directory and supplying the combined trust bundle. The initial focused unit run needed `pnpm --filter @application-agent/extension exec wxt prepare`. It also exposed valid legacy notes evidence and a scope-adapter compatibility expectation. The retry preserved both. The first full unit run found a scope-edit test whose claimed span was absent from its fixture. Adding a literal source and span fixed the failure. Native retries corrected the toolbar coordinate after the browser painted, used an unoccupied fixture port, and selected the row's Delete fact button directly.
 
 The isolated Windows profile is still required for Windows acceptance. Live ATS, billable providers, store publication and deployment remain pending separate authorization.
+
+## AA-030 ChatGPT plan drafting
+
+Source `8fc38ec380253dd0521bc9b8a1c50b32f85b3d83` is based on the PR #7 merge at `e401befd0f05c0ef378e2217885b3da45d363455`. The local service defaults connected drafting to ChatGPT plan usage and requires an explicit configuration for API-key billing. [Follow-up PR](https://github.com/Azrkiel/Application-Agent/pull/8) · [Local setup](../apps/api/README.md#optional-connected-drafting)
+
+The API suite used synthetic signed ID tokens, a mocked OpenAI transport, and temporary credential files. It verified state, PKCE, nonce, consent, refresh and token rotation, sign-out revocation, credential storage, rejection after a connection change, and provider failures. An interrupted stream never produced a draft. The packaged Chromium fixture intercepted the sign-in launch and the loopback calls. It verified the account shown in the panel, the separately confirmed evidence send, and that the returned draft reached review with the application field still empty.
+
+| Check | Result on Ubuntu 24.04.5, Node 24.22.3, pnpm 11.25.0, and CPython 3.12.14 |
+| --- | --- |
+| Frozen workspace | `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, and `pnpm --filter @application-agent/contracts schema:check` passed. |
+| Prototype and Vitest | `pnpm test --maxWorkers=2` passed 5 prototype and 395 Vitest tests. |
+| Locked API | `uv sync --locked` and `uv run --locked pytest` passed 114 tests. |
+| Chromium | `pnpm test:e2e --workers=1 --reporter=list` passed 20 tests in 55.6 seconds. |
+| Package | `pnpm build`, `python3 scripts/package-extension.py`, and `python3 -m zipfile -t dist/application-agent-chrome.zip` passed. ZIP SHA-256 `29a51a03ebbf9dc40191e9e6adb86c15f056ff11a24261ad57a3c588c41d7850`. |
+
+A separate integration smoke ran the TypeScript client against the actual FastAPI service over loopback with a synthetic OpenAI upstream. It completed the signed callback, discovered a model, streamed and validated a draft, then disconnected and rejected a request bound to the prior connection.
+
+Live acceptance requires a user to authorize an eligible ChatGPT account and send a synthetic reviewed draft from the locally running service. These checks used no live inference or paid API key.

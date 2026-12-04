@@ -17,7 +17,10 @@ def create_app(
             CORSMiddleware,
             allow_origins=[config.origin],
             allow_methods=["POST"],
-            allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+            allow_headers=[
+                "Authorization", "Content-Type", "Idempotency-Key",
+                "X-Application-Agent-Provider", "X-Application-Agent-Connection",
+            ],
             expose_headers=["Retry-After"],
         )
     application.include_router(router)

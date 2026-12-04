@@ -395,6 +395,102 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     ]);
     expect(packet.evidence[0].quote).toBe("I designed a CAD bracket.");
     expect(prompt).not.toContain("jordan@example.test");
+
+    const connectionId = "f".repeat(32);
+    const login =
+      "https://auth.openai.com/api/accounts/authorize?state=fixture";
+    const providerCalls: string[] = [];
+    await panel.evaluate(() => {
+      chrome.tabs.create = (async ({ url }: chrome.tabs.CreateProperties) => {
+        document.body.dataset.testAuthorizationUrl = url;
+        return {};
+      }) as typeof chrome.tabs.create;
+    });
+    await panel.route("http://127.0.0.1:8000/v1/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const cors = {
+        "access-control-allow-origin": panel
+          .url()
+          .replace("/sidepanel.html", ""),
+        "access-control-allow-methods": "POST",
+        "access-control-allow-headers":
+          "authorization,content-type,idempotency-key,x-application-agent-provider,x-application-agent-connection",
+      };
+      if (route.request().method() === "OPTIONS") {
+        await route.fulfill({ headers: cors, status: 204 });
+        return;
+      }
+      providerCalls.push(path);
+      if (path === "/v1/chatgpt/connect") {
+        await route.fulfill({ headers: cors, json: { url: login } });
+      } else if (path === "/v1/provider/status") {
+        await route.fulfill({
+          headers: cors,
+          json: {
+            provider: "chatgpt",
+            state: "connected",
+            email: "synthetic@example.test",
+            connectionId,
+          },
+        });
+      } else if (path === "/v1/draft") {
+        expect(route.request().headers()["x-application-agent-provider"]).toBe(
+          "chatgpt",
+        );
+        expect(
+          route.request().headers()["x-application-agent-connection"],
+        ).toBe(connectionId);
+        expect(route.request().postDataJSON()).toEqual(packet);
+        await route.fulfill({
+          headers: cors,
+          json: {
+            output: JSON.stringify({
+              fieldId: packet.field.fieldId,
+              evidence: packet.evidence,
+              value: packet.evidence[0].quote,
+              question: null,
+            }),
+          },
+        });
+      } else {
+        await route.abort();
+      }
+    });
+    await panel
+      .getByLabel("Local authorization token")
+      .fill("synthetic loopback token");
+    const send = panel.getByRole("button", { name: "Send reviewed packet" });
+    await expect(send).toBeDisabled();
+    await panel.getByRole("button", { name: "Continue with ChatGPT" }).click();
+    await expect(panel.locator("body")).toHaveAttribute(
+      "data-test-authorization-url",
+      login,
+    );
+    await panel.getByRole("button", { name: "Check connection" }).click();
+    await expect(
+      panel.getByText(
+        "Connected to your ChatGPT plan as synthetic@example.test.",
+      ),
+    ).toBeVisible();
+    expect(providerCalls).toEqual([
+      "/v1/chatgpt/connect",
+      "/v1/provider/status",
+    ]);
+    panel.once("dialog", async (dialog) => {
+      expect(dialog.message()).toContain(
+        "your ChatGPT plan (synthetic@example.test)",
+      );
+      await dialog.accept();
+    });
+    await send.click();
+    await expect(
+      panel.getByRole("heading", { name: "Draft for review" }),
+    ).toBeVisible();
+    expect(providerCalls.at(-1)).toBe("/v1/draft");
+    await expect(
+      page.getByLabel("Experience with CAD (150 words or fewer)"),
+    ).toBeEmpty();
+
     const pasted = panel.getByLabel("Paste structured response");
     await pasted.fill(
       JSON.stringify({
