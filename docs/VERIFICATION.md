@@ -334,4 +334,6 @@ The API suite used synthetic signed ID tokens, a mocked OpenAI transport, and te
 | Chromium | `pnpm test:e2e --workers=1 --reporter=list` passed 20 tests in 55.6 seconds. |
 | Package | `pnpm build`, `python3 scripts/package-extension.py`, and `python3 -m zipfile -t dist/application-agent-chrome.zip` passed. ZIP SHA-256 `29a51a03ebbf9dc40191e9e6adb86c15f056ff11a24261ad57a3c588c41d7850`. |
 
+A separate integration smoke ran the TypeScript client against the actual FastAPI service over loopback with a synthetic OpenAI upstream. It completed the signed callback, discovered a model, streamed and validated a draft, then disconnected and rejected a request bound to the prior connection.
+
 Live acceptance requires a user to authorize an eligible ChatGPT account and send a synthetic reviewed draft from the locally running service. These checks used no live inference or paid API key.

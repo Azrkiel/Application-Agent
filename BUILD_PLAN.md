@@ -3,7 +3,7 @@
 Status: local development build. Checked tasks have acceptance evidence in [docs/VERIFICATION.md](docs/VERIFICATION.md). Unchecked tasks can have partial implementations and still have open acceptance criteria.
 
 ## Product scope and completion
-First release: one applicant, desktop Chrome, local-first persistence, document ingestion, evidence-based application answers, one-at-a-time clarification, review and autofill, tailored résumé and prose drafting. Manual ChatGPT prompt handoff works without API billing. Automated AI requires separate supported API access. Never submit applications, certify statements, bypass CAPTCHA, or infer protected/eligibility answers. Cloud accounts and sync are later, optional. No real applicant data in Git.
+First release: one applicant, desktop Chrome, local-first persistence, document ingestion, evidence-based application answers, one-at-a-time clarification, review and autofill, tailored résumé and prose drafting. Connected drafting defaults to authorized ChatGPT plan usage through the local service, with explicit API-key billing available. Offline drafting and manual ChatGPT prompt handoff are also supported. Never submit applications, certify statements, bypass CAPTCHA, or infer protected/eligibility answers. Cloud accounts and sync are later, optional. No real applicant data in Git.
 
 ## Execution order
 M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7; M8 optional after M7. M3 and M4 can proceed in parallel after shared contracts stabilize. Each task gets a small PR, tests, docs, and a reproducible demo; use task IDs in commits. Suggested estimates are engineering effort, not commitments: M0 1–2 days; M1 3–5; M2 4–7; M3 4–7; M4 5–10; M5 4–7; M6 5–8; M7 5–10; M8 8–15. Total 31–56 engineer-days before optional cloud work, contingent on real-site compatibility.
@@ -33,7 +33,7 @@ Exit: searchable, editable, persistent evidence store; applicant can inspect eve
 Exit: upload, extract, verify, retrieve, correct and reuse.
 
 ## M3 — Agent pipeline (depends M0–M2)
-- [x] AA-030 Provider interface with fake deterministic provider, manual ChatGPT copy/paste JSON and optional authenticated server API. Configurable model, token budget, timeout/cancel/retry; no ChatGPT cookie or private endpoint access. AC: offline tests and explicit outbound preview; no secret in extension bundle/logs.
+- [x] AA-030 Provider interface with deterministic offline drafting, manual ChatGPT copy/paste JSON, and connected drafting through the authenticated local service. ChatGPT plan sign-in is the connected default. API-key billing is an explicit service option. AC: synthetic connection and provider tests, explicit outbound review, and provider credentials kept in the local service. [Acceptance evidence](docs/VERIFICATION.md#aa-030-chatgpt-plan-drafting)
 - [x] AA-031 Field classification and deterministic resolver; classify personal, education, experience, preference, eligibility, sensitive, narrative and manual. AC: exact options/limits respected, uncertain types abstain.
 - [x] AA-032 Orchestrator creates bounded evidence packets per field, drafts with strict output schema, validates claims and source spans, rejects unsupported/contradictory statements; no model write privileges. AC: bogus ID, mismatched quote, invented metric, duplicate field, stale revision rejected.
 - [x] AA-033 Clarification state machine: unknown with reason + one exact question, answer confirmation, save scope, invalidate old drafts, rerun dependent fields only. AC: no unknown auto-filled and no false verification.
