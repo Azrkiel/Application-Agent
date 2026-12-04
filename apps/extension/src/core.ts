@@ -6,6 +6,10 @@ export type Field = {
   sensitive: boolean;
   required: boolean;
   maxLength: number | null;
+  minLength?: number;
+  constraints?: Partial<
+    Record<"min" | "max" | "step" | "pattern" | "multiple", string>
+  >;
   options: { label: string; value: string }[];
 };
 
@@ -57,6 +61,9 @@ const aliases = new Map(
     surname: "last name",
     "phone number": "phone",
     "mobile phone": "phone",
+    "e mail address": "email",
+    "zip code": "postal code",
+    "field of study": "major",
   }),
 );
 
@@ -75,6 +82,72 @@ export function manual(text: string) {
   );
 }
 
+const fieldCategories = [
+  [
+    "personal",
+    /^(?:first name|last name|full name|preferred name|email|phone|city|postal code|state|country|street address)$/,
+  ],
+  [
+    "education",
+    /^(?:university|school|degree|degree type|major|concentration|(?:expected )?graduation (?:date|year|month))$/,
+  ],
+  [
+    "experience",
+    /^(?:employment (?:job title|organization)|current employer|job title|years of experience|project name|programming language)$/,
+  ],
+  [
+    "preference",
+    /^(?:preferred (?:location|schedule|role)|availability|weekly availability|available hours per week|start date|earliest available start date|role type|schedule|notice period)$/,
+  ],
+] as const;
+
+export function classifyField(field: Field) {
+  const label = key(field.label);
+  if (
+    /\b(?:work authori[sz]ation|authori[sz]ed to (?:work|be employed)|(?:right|eligib\w*) to (?:work|be employed)|employment eligibility|work permit|visa|sponsor\w*|citizenship)\b/.test(
+      label,
+    )
+  )
+    return "eligibility";
+  if (manual(field.label)) return "sensitive";
+  if (
+    field.sensitive ||
+    ["file", "unsupported", "select-multiple", "password"].includes(field.type)
+  )
+    return "manual";
+  for (const [category, matches] of fieldCategories) {
+    if (matches.test(label)) return category;
+  }
+  if (
+    field.type === "textarea" ||
+    /^(?:describe|explain|tell|why)\b/.test(label)
+  )
+    return "narrative";
+  return "unclassified";
+}
+
+export function fitsField(field: Field, value: string) {
+  if (
+    !value.trim() ||
+    (field.maxLength !== null && value.length > field.maxLength) ||
+    (field.minLength !== undefined && value.length < field.minLength)
+  )
+    return false;
+  if (field.options.length)
+    return (
+      field.options.filter((option) => option.value === value).length === 1
+    );
+  if (field.type === "textarea") return true;
+  if (field.type === "text" && /[\r\n]/.test(value)) return false;
+  if (typeof document === "undefined") return true;
+  const control = document.createElement("input");
+  control.type = field.type;
+  for (const [attribute, constraint] of Object.entries(field.constraints ?? {}))
+    control.setAttribute(attribute, constraint);
+  control.value = value;
+  return control.value === value && control.validity.valid;
+}
+
 export function resolve(field: Field, facts: Fact[], scope: string): Proposal {
   const result = (
     status: Proposal["status"],
@@ -82,8 +155,11 @@ export function resolve(field: Field, facts: Fact[], scope: string): Proposal {
     value = "",
     evidence: string[] = [],
   ): Proposal => ({ id: field.id, status, reason, value, evidence });
-  if (field.sensitive || manual(field.label))
-    return result("manual", "Complete this field yourself.");
+  const category = classifyField(field);
+  if (category === "eligibility" || category === "sensitive")
+    return result("manual", "This field requires your own answer.");
+  if (category === "manual")
+    return result("manual", "This control requires manual entry.");
   if (field.existingValuePresent)
     return result("existing", "Existing answer preserved.");
 
@@ -122,9 +198,11 @@ export function resolve(field: Field, facts: Fact[], scope: string): Proposal {
     value = options[0].value;
   }
 
-  if (field.maxLength !== null && value.length > field.maxLength) {
-    return result("unknown", "Stored answer exceeds limit.");
-  }
+  if (!fitsField(field, value))
+    return result(
+      "unknown",
+      "The confirmed answer does not meet the field constraints.",
+    );
   return result(
     "verified",
     "Matched confirmed applicant information.",

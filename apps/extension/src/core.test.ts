@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   makePrompt,
+  classifyField,
   resolve,
   validateProfile,
   type Fact,
@@ -156,4 +157,30 @@ describe("prototype profile and deterministic resolver", () => {
       ).status,
     ).toBe("unknown");
   });
+});
+
+it.each([
+  ["Surname", "personal"],
+  ["Field of study", "education"],
+  ["Employment job title", "experience"],
+  ["Preferred location", "preference"],
+  ["Will you require visa sponsorship?", "eligibility"],
+  ["SSN", "sensitive"],
+  ["Describe your project", "narrative"],
+  ["Other", "unclassified"],
+])("classifies %s as %s", (label, expected) => {
+  expect(classifyField(field(label))).toBe(expected);
+});
+
+it("keeps unsupported controls manual and refuses confirmed values below the field minimum", () => {
+  expect(resolve(field("Résumé", { type: "file" }), [], "").status).toBe(
+    "manual",
+  );
+  expect(resolve(field("Email", { minLength: 100 }), [fact], "")).toMatchObject(
+    {
+      status: "unknown",
+      value: "",
+      evidence: [],
+    },
+  );
 });

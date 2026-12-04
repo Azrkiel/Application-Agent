@@ -1,7 +1,14 @@
 import { readExperienceField } from "@application-agent/applicant";
 import type { Fact } from "@application-agent/contracts";
 import { eligibleFacts, type Memory } from "@application-agent/memory";
-import { key, manual, resolve, type Field, type Proposal } from "./core";
+import {
+  fitsField,
+  key,
+  manual,
+  resolve,
+  type Field,
+  type Proposal,
+} from "./core";
 import type { PageScan } from "./page-client";
 import { lookup } from "./vault";
 
@@ -145,7 +152,7 @@ export function resolveExperienceProposal(
     );
   }
   const value = controlValue(field, factValue);
-  if (!value?.trim()) {
+  if (!value || !fitsField(field, value)) {
     return abstain(
       `The confirmed employment ${detail} does not fit this field.`,
     );
