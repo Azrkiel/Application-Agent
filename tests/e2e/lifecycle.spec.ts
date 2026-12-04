@@ -425,6 +425,21 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       panel.getByRole("heading", { name: "Draft for review" }),
     ).toBeVisible();
 
+    const cad = fields
+      .locator("article")
+      .filter({ hasText: "Experience with CAD" });
+    const approveCad = cad.getByRole("checkbox", {
+      name: "Approve this exact answer",
+    });
+    const reviewDraft = panel.getByRole("button", {
+      name: "Review this answer for fill",
+    });
+    await reviewDraft.click();
+    await approveCad.check();
+    await expect(
+      page.getByLabel("Experience with CAD (150 words or fewer)"),
+    ).toBeEmpty();
+
     await panel
       .getByText("Revise with confirmed excerpts", { exact: true })
       .click();
@@ -447,6 +462,8 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .getByRole("checkbox", { name: "I designed a CAD bracket." })
       .uncheck();
     await expect(validateRevision).toBeDisabled();
+    await expect(approveCad).toHaveCount(0);
+    await expect(panel.locator("#fill")).toBeDisabled();
     await expect(
       panel.getByRole("heading", { name: "Draft for review" }),
     ).toHaveCount(0);
@@ -455,15 +472,9 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .check();
     await validateRevision.click();
 
-    await panel
-      .getByRole("button", { name: "Review this answer for fill" })
-      .click();
-    const cad = fields
-      .locator("article")
-      .filter({ hasText: "Experience with CAD" });
-    await cad
-      .getByRole("checkbox", { name: /Approve this exact answer/ })
-      .check();
+    await reviewDraft.click();
+    await expect(approveCad).not.toBeChecked();
+    await approveCad.check();
     const approveEmail = email.getByRole("checkbox", {
       name: /Approve this exact answer/,
     });
