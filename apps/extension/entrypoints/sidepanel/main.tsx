@@ -11,6 +11,7 @@ import {
   type MemorySession,
 } from "@application-agent/memory";
 import {
+  fitsField,
   key,
   manual,
   resolve,
@@ -341,6 +342,7 @@ function UnlockedPanel({
 }) {
   const [memory, setMemory] = useState(() => session.snapshot());
   const [page, setPage] = useState<PageScan | null>(null);
+  const [rejected, setRejected] = useState<Map<string, string>>(new Map());
   const [approved, setApproved] = useState<Map<string, string>>(new Map());
   const [drafts, setDrafts] = useState<
     Map<string, { scanId: string; revision: number; proposal: Proposal }>
@@ -372,6 +374,7 @@ function UnlockedPanel({
 
   useEffect(() => {
     function clearReview() {
+      setRejected(new Map());
       setApproved(new Map());
       setDrafts(new Map());
       setDismissed(new Map());
@@ -453,20 +456,32 @@ function UnlockedPanel({
       !deterministic.blockedByConflict &&
       draft &&
       draft.scanId === page?.scanId &&
-      draft.revision === memory.revision;
+      draft.revision === memory.revision &&
+      fitsField(field, draft.proposal.value);
     return { field, proposal: validDraft ? draft.proposal : deterministic };
   });
-  const approvalKey = ({ proposal, experience }: ReviewedAnswer) =>
+  const approvalKey = ({ field, proposal, experience }: FieldReview) =>
     JSON.stringify([
+      memory.ownerId,
       memory.revision,
+      page?.tabId,
+      page?.documentId,
+      page?.scope,
+      applicationSessionKey(page),
+      field,
       proposal.status,
       proposal.value,
       proposal.evidence,
       experience?.kind === "resolved" ? experience.evidenceKey : null,
     ]);
-  const isApproved = (review: ReviewedAnswer) =>
+  const isApproved = (review: FieldReview) =>
     approved.get(review.proposal.id) === approvalKey(review);
-  function reviewAnswer(review: ReviewedAnswer, checked: boolean) {
+  function reviewAnswer(review: FieldReview, checked: boolean) {
+    setRejected((current) => {
+      const next = new Map(current);
+      next.delete(review.field.id);
+      return next;
+    });
     setApproved((current) => {
       const next = new Map(current);
       if (checked) next.set(review.proposal.id, approvalKey(review));
@@ -477,20 +492,29 @@ function UnlockedPanel({
 
   function reviewHasCurrentEvidence(review: FieldReview) {
     const { field, proposal, experience } = review;
+    if (!fitsField(field, proposal.value)) return false;
     if (experience) {
       const current = resolveExperienceProposal(field, memory, page);
       return (
         current.kind === "resolved" &&
         approvalKey({
+          field,
           proposal: current.proposal,
           experience: current,
         }) === approvalKey(review)
       );
     }
-    const eligible = new Set(
-      matchingFacts(memory, page, field.label).map(({ id }) => id),
+    const facts = matchingFacts(memory, page, field.label);
+    const current = resolve(field, facts, "");
+    if (proposal.status === "verified")
+      return approvalKey({ field, proposal: current }) === approvalKey(review);
+    const eligible = new Set(facts.map(({ id }) => id));
+    return (
+      current.status === "unknown" &&
+      !current.blockedByConflict &&
+      proposal.evidence.length > 0 &&
+      proposal.evidence.every((id) => eligible.has(id))
     );
-    return proposal.evidence.every((id) => eligible.has(id));
   }
 
   const unanswered = proposals.filter(
@@ -501,6 +525,7 @@ function UnlockedPanel({
     unanswered.find(({ field }) => field.required) ?? unanswered[0];
 
   function invalidateReview() {
+    setRejected(new Map());
     setDrafts(new Map());
     setApproved(new Map());
   }
@@ -790,6 +815,18 @@ function UnlockedPanel({
           >
             Fill approved
           </button>
+          <p>
+            {
+              proposals.filter(({ proposal }) => proposal.status === "unknown")
+                .length
+            }{" "}
+            unknown ·{" "}
+            {
+              proposals.filter(({ proposal }) => proposal.status === "manual")
+                .length
+            }{" "}
+            manual
+          </p>
           <section id="fields">
             {proposals.map(({ field, proposal, experience }) => (
               <article key={field.id}>
@@ -821,38 +858,52 @@ function UnlockedPanel({
                   proposal.status === "draft") && (
                   <>
                     <p>{proposal.value}</p>
-                    <small>
-                      Evidence:{" "}
-                      {proposal.evidence
-                        .map((id) =>
-                          memory.facts.find((fact) => fact.id === id),
-                        )
-                        .map(
-                          (fact) =>
-                            fact && fact.canonicalKey + " — " + printable(fact),
-                        )
-                        .join(", ")}
-                    </small>
-                    {experience?.kind === "resolved" &&
-                      experience.sources.map((source) => (
-                        <blockquote key={source.id}>
-                          {source.quote} <cite>{source.title}</cite>
-                        </blockquote>
-                      ))}
+                    {proposal.evidence.map((id) => {
+                      const fact = memory.facts.find((item) => item.id === id);
+                      if (!fact) return null;
+                      return (
+                        <section key={id} aria-label="Answer evidence">
+                          <small>
+                            {fact.canonicalKey} — {printable(fact)}
+                          </small>
+                          {fact.sourceSpanIds.length ? (
+                            <FactEvidence fact={fact} memory={memory} />
+                          ) : (
+                            <small>Confirmed by the applicant</small>
+                          )}
+                        </section>
+                      );
+                    })}
                     <label>
                       <input
                         type="checkbox"
                         aria-describedby={`review-label-${field.id}`}
-                        checked={isApproved({ proposal, experience })}
+                        checked={isApproved({ field, proposal, experience })}
                         onChange={(event) =>
                           reviewAnswer(
-                            { proposal, experience },
+                            { field, proposal, experience },
                             event.target.checked,
                           )
                         }
                       />{" "}
                       Approve this exact answer
                     </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const review = { field, proposal, experience };
+                        reviewAnswer(review, false);
+                        setRejected((current) =>
+                          new Map(current).set(field.id, approvalKey(review)),
+                        );
+                      }}
+                    >
+                      Reject answer
+                    </button>
+                    {rejected.get(field.id) ===
+                      approvalKey({ field, proposal, experience }) && (
+                      <small>Answer rejected</small>
+                    )}
                   </>
                 )}
                 {clarification?.field.id === field.id &&
@@ -1049,7 +1100,12 @@ function UnlockedPanel({
               });
             }}
             onDraft={(proposal) => {
-              if (!page || pageRef.current !== page) return;
+              const field = page?.fields.find(({ id }) => id === proposal.id);
+              if (!page || pageRef.current !== page || !field) return;
+              if (!fitsField(field, proposal.value)) {
+                setStatus("The draft does not meet the field constraints.");
+                return;
+              }
               setDrafts((current) =>
                 new Map(current).set(proposal.id, {
                   proposal,
@@ -1057,7 +1113,7 @@ function UnlockedPanel({
                   revision: memory.revision,
                 }),
               );
-              reviewAnswer({ proposal }, false);
+              reviewAnswer({ field, proposal }, false);
             }}
           />
           <WrittenArtifacts memory={memory} />

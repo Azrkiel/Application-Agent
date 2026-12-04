@@ -40,6 +40,12 @@ async function createLifecycleBrowser() {
       label.textContent = "Employment job title";
       label.append(document.createElement("input"));
       form?.append(label);
+      const prefilled = document.createElement("label");
+      prefilled.textContent = "Current city";
+      const city = document.createElement("input");
+      city.value = "Manually entered city";
+      prefilled.append(city);
+      form?.append(prefilled);
       const organization = document.createElement("label");
       organization.textContent = "Employment organization";
       const options = document.createElement("select");
@@ -292,6 +298,14 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await panel.getByRole("button", { name: "Link confirmed fact" }).click();
     await expect(approveRole).toBeVisible();
     await expect(approveRole).not.toBeChecked();
+    await expect(
+      fields
+        .getByRole("region", { name: "Answer evidence" })
+        .filter({
+          hasText: "Jordan Example",
+        })
+        .getByRole("blockquote"),
+    ).toContainText("Jordan Example");
 
     const email = fields
       .locator("article")
@@ -450,9 +464,15 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await cad
       .getByRole("checkbox", { name: /Approve this exact answer/ })
       .check();
-    await email
-      .getByRole("checkbox", { name: /Approve this exact answer/ })
-      .check();
+    const approveEmail = email.getByRole("checkbox", {
+      name: /Approve this exact answer/,
+    });
+    await approveEmail.check();
+    await email.getByRole("button", { name: "Reject answer" }).click();
+    await expect(approveEmail).not.toBeChecked();
+    await expect(email).toContainText("Answer rejected");
+    await expect(page.getByLabel("Email address")).toBeEmpty();
+    await approveEmail.check();
     await approveRole.check();
     await panel.locator("#fill").click();
     await expect(page.getByLabel("Email address")).toHaveValue(
@@ -470,6 +490,11 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await panel.locator("#fill").click();
     await expect(organizationControl).toHaveValue("north-workshop");
     await expect(page.getByLabel("Full name")).toBeEmpty();
+    await expect(page.getByLabel("Phone number")).toBeEmpty();
+    await expect(page.getByLabel("University")).toBeEmpty();
+    await expect(page.getByLabel("Current city")).toHaveValue(
+      "Manually entered city",
+    );
     await expect(page.getByLabel("Work authorization")).toHaveValue("");
     await expect(page.locator("body")).not.toHaveAttribute(
       "data-submitted",
