@@ -32,6 +32,7 @@ const selector =
   "input, textarea, select, [contenteditable], [role='combobox'], [role='checkbox'], [role='radio']";
 const manualInputTypes = new Set(["file", "password", "range", "color"]);
 const customRoles = new Set(["combobox", "checkbox", "radio"]);
+const groups = "fieldset, [role='group'], [role='radiogroup']";
 const stateAttributes = [
   "id",
   "name",
@@ -41,6 +42,10 @@ const stateAttributes = [
   "aria-label",
   "aria-labelledby",
   "aria-required",
+  "aria-checked",
+  "aria-controls",
+  "aria-activedescendant",
+  "contenteditable",
   "required",
   "multiple",
   "pattern",
@@ -61,6 +66,7 @@ const controlAttributes = new Set([
   "readonly",
   "placeholder",
   "title",
+  "data-honeypot",
 ]);
 
 const clean = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -124,6 +130,11 @@ function label(element: Candidate) {
   );
 }
 
+function groupName(group: HTMLElement) {
+  const legend = group.querySelector<HTMLElement>(":scope > legend");
+  return label(group) || clean(legend?.innerText ?? "");
+}
+
 function sensitive(element: Candidate, name: string) {
   const attached = isNative(element)
     ? Array.from(element.labels ?? [], (node) => node.innerText)
@@ -154,8 +165,8 @@ function visible(element: Candidate) {
   if (
     bounds.width <= 1 ||
     bounds.height <= 1 ||
-    bounds.right < 0 ||
-    bounds.bottom < 0
+    bounds.right + window.scrollX <= 0 ||
+    bounds.bottom + window.scrollY <= 0
   )
     return false;
   for (
@@ -167,13 +178,22 @@ function visible(element: Candidate) {
     if (
       style.visibility !== "visible" ||
       style.opacity === "0" ||
+      style.contentVisibility === "hidden" ||
+      /^rect\(0px, 0px, 0px, 0px\)$/.test(style.clip) ||
       ancestor.matches(
-        "[hidden], [inert], [aria-hidden='true' i], [aria-disabled='true' i], [aria-readonly='true' i]",
+        "[hidden], [inert], [data-honeypot], [aria-hidden='true' i], [aria-disabled='true' i], [aria-readonly='true' i]",
       )
     )
       return false;
   }
   return true;
+}
+
+function honeypot(element: Candidate, name: string) {
+  const marker = [name, element.id, element.getAttribute("name")].join(" ");
+  return /\b(?:honey[ _-]?pot|spam[ _-]?trap|leave (?:this|the) field (?:blank|empty)|do not fill (?:this|the) field)\b/i.test(
+    marker.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " "),
+  );
 }
 
 function composedParent(element: Element) {
@@ -203,8 +223,8 @@ function pathOf(element: Element) {
 }
 
 function choicesFor(input: HTMLInputElement) {
-  const fieldset = input.closest("fieldset");
-  if (!input.name) return { members: [input], fieldset };
+  const group = input.closest<HTMLElement>(groups);
+  if (!input.name) return { members: [input], group };
   const members = Array.from(
     treeScope(input)?.querySelectorAll<HTMLInputElement>("input") ?? [],
   ).filter(
@@ -212,9 +232,22 @@ function choicesFor(input: HTMLInputElement) {
       member.type === input.type &&
       member.name === input.name &&
       member.form === input.form &&
-      (input.type === "radio" || member.closest("fieldset") === fieldset),
+      (input.type === "radio" || member.closest(groups) === group),
   );
-  return { members, fieldset };
+  return { members, group };
+}
+
+function listboxOptions(element: Candidate): Field["options"] {
+  const listbox = treeScope(element)?.getElementById(
+    element.getAttribute("aria-controls") ?? "",
+  );
+  if (!listbox?.matches("[role='listbox']") || !visible(listbox)) return [];
+  return Array.from(listbox.querySelectorAll<HTMLElement>("[role='option']"))
+    .filter(visible)
+    .flatMap((option) => {
+      const name = label(option) || clean(option.innerText);
+      return name ? [{ label: name, value: name }] : [];
+    });
 }
 
 function contextOf(elements: Candidate[]) {
@@ -262,8 +295,11 @@ function snapshot(element: Candidate, id: string): Row | null {
     !(element instanceof HTMLSelectElement);
   if (input && !inputTypes.has(input.type) && !nativeManual) return null;
   if (!isNative(element) && !custom && !element.isContentEditable) return null;
+  if (!isNative(element) && !custom && !element.hasAttribute("contenteditable"))
+    return null;
 
   let name = label(element);
+  if (honeypot(element, name)) return null;
   let members = [element];
   let anchor = element;
   let choice: Map<string, HTMLInputElement> | undefined;
@@ -272,45 +308,67 @@ function snapshot(element: Candidate, id: string): Row | null {
     custom ||
     nativeManual ||
     Boolean(input?.hasAttribute("list"));
-  let existing = isNative(element) && Boolean(element.value);
-  let required = isNative(element) && element.required;
-  let type = isNative(element) ? element.type : "unsupported";
-  let options: Field["options"] = [];
+  let existing = isNative(element)
+    ? Boolean(element.value)
+    : element.isContentEditable
+      ? Boolean(clean(element.innerText))
+      : element.getAttribute("aria-checked") === "true";
+  let required =
+    (isNative(element) && element.required) ||
+    element.matches("[aria-required='true' i]");
+  let type = isNative(element)
+    ? element.type
+    : element.getAttribute("role") || "contenteditable";
+  let options = element.matches("[role='combobox']")
+    ? listboxOptions(element)
+    : [];
 
   if (
     element instanceof HTMLInputElement &&
     (type === "radio" || type === "checkbox")
   ) {
-    const { members: group, fieldset } = choicesFor(element);
-    const firstVisible = group.find(visible);
+    const { members: group, group: container } = choicesFor(element);
+    const firstVisible = group.find(
+      (member) => visible(member) && !honeypot(member, label(member)),
+    );
     if (firstVisible !== element) return null;
-    const legend = fieldset?.querySelector<HTMLElement>(":scope > legend");
-    const groupLabel = clean(legend?.innerText ?? "");
-    anchor = fieldset ?? element;
+    const groupLabel = container ? groupName(container) : "";
+    anchor = container ?? element;
     members = group;
     name = groupLabel || name;
     existing = group.some((member) => member.checked || member.indeterminate);
-    required = group.some((member) => member.required);
+    required ||=
+      Boolean(container?.matches("[aria-required='true' i]")) ||
+      group.some(
+        (member) =>
+          member.required || member.matches("[aria-required='true' i]"),
+      );
     const labels = group.map(label);
     const values = group.map((member) => member.getAttribute("value") ?? "");
     unsupported ||=
       !groupLabel ||
       !element.name ||
       group.some(
-        (member) => !visible(member) || member.closest("fieldset") !== fieldset,
+        (member) =>
+          !visible(member) ||
+          honeypot(member, label(member)) ||
+          member.closest(groups) !== container,
       ) ||
       labels.some((item) => !item) ||
       values.some((value) => !value.trim()) ||
       new Set(labels).size !== group.length ||
       new Set(values).size !== group.length ||
       (type === "checkbox" && (group.length !== 1 || required));
-    if (!unsupported) {
+    options = group.flatMap((member, index) =>
+      labels[index] &&
+      values[index].trim() &&
+      visible(member) &&
+      !honeypot(member, labels[index])
+        ? [{ label: labels[index], value: values[index] }]
+        : [],
+    );
+    if (!unsupported)
       choice = new Map(group.map((member) => [member.value, member]));
-      options = group.map((member, index) => ({
-        label: labels[index],
-        value: member.value,
-      }));
-    }
   } else if (element instanceof HTMLSelectElement) {
     type = element.multiple ? "select-multiple" : "select-one";
     const allOptions = Array.from(element.options);
@@ -329,16 +387,22 @@ function snapshot(element: Candidate, id: string): Row | null {
       new Set(allOptions.map((option) => option.value)).size !==
         allOptions.length;
   }
-  if (!name) return null;
-
-  const manualOnly =
-    unsupported ||
-    sensitive(element, name) ||
-    members.some((member) => sensitive(member, label(member)));
+  const named = Boolean(name);
+  const context = contextOf(members);
+  const protectedField =
+    input?.type === "password" ||
+    (named && sensitive(element, name)) ||
+    members.some((member) => sensitive(member, label(member))) ||
+    context.some((node) => {
+      if (!(node instanceof HTMLElement) || !node.matches(groups)) return false;
+      const name = groupName(node);
+      return Boolean(name) && sensitive(node, name);
+    });
+  const manualOnly = !named || unsupported || protectedField;
   const field: Omit<Field, "id"> = {
-    label: name,
+    label: name || "Unlabeled field",
     type,
-    existingValuePresent: !manualOnly && existing,
+    existingValuePresent: !protectedField && existing,
     sensitive: manualOnly,
     required,
     maxLength:
@@ -347,7 +411,7 @@ function snapshot(element: Candidate, id: string): Row | null {
       element.maxLength >= 0
         ? element.maxLength
         : null,
-    options: manualOnly ? [] : options,
+    options: protectedField ? [] : options,
   };
   const fingerprint = JSON.stringify([
     field,
@@ -360,7 +424,7 @@ function snapshot(element: Candidate, id: string): Row | null {
     field: { ...field, id },
     anchor,
     elements: members,
-    context: contextOf(members),
+    context,
     fingerprint,
     choice,
   };

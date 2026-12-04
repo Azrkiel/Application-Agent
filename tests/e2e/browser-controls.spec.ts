@@ -105,11 +105,70 @@ test("scans standard choices and exposes ambiguous widgets as manual", async ({
     "Are you legally authorized to work in the United States?",
   ]) {
     const row = field(label);
-    expect(row).toMatchObject({ sensitive: true, options: [] });
+    expect(row).toMatchObject({ sensitive: true });
     expect(await fill(page, scan.scanId, row.id, "fixture")).toMatchObject({
       ok: false,
     });
   }
+  expect(field("Topics").options).toEqual([
+    { label: "Art", value: "art" },
+    { label: "Math", value: "math" },
+  ]);
+  expect(field("Terms of service").options).toEqual([]);
+});
+
+test("describes accessible manual controls and excludes visible trap markers", async ({
+  page,
+}) => {
+  const scan = await openFixture(
+    page,
+    `<form>
+      <span id="first">Office</span><span id="second">choice</span>
+      <input role="combobox" aria-labelledby="first second" aria-label="Wrong name"
+        aria-required="true" aria-controls="choices" value="South">
+      <div id="choices" role="listbox">
+        <div role="option">South</div><div role="option" aria-disabled="true">North</div>
+      </div>
+      <div contenteditable aria-label="Notes">Applicant notes</div>
+      <div role="radiogroup" aria-label="Schedule">
+        <label><input type="radio" name="schedule" value="am" required>Morning</label>
+        <label><input type="radio" name="schedule" value="pm">Afternoon</label>
+      </div>
+      <fieldset><legend>Legal attestation</legend><label>Name<input></label></fieldset>
+      <input placeholder="Ambiguous prompt">
+      <label>Leave this field blank<input></label>
+      <label>Updated website<input name="candidate_honeypot"></label>
+      <label data-honeypot>Contact<input></label>
+      <label style="content-visibility:hidden">Clipped field<input></label>
+    </form>`,
+  );
+  expect(scan.fields).toEqual([
+    expect.objectContaining({
+      label: "Office choice",
+      sensitive: true,
+      required: true,
+      existingValuePresent: true,
+      options: [{ label: "South", value: "South" }],
+    }),
+    expect.objectContaining({
+      label: "Notes",
+      type: "contenteditable",
+      sensitive: true,
+      existingValuePresent: true,
+    }),
+    expect.objectContaining({
+      label: "Schedule",
+      type: "radio",
+      required: true,
+      sensitive: false,
+    }),
+    expect.objectContaining({ label: "Name", sensitive: true }),
+    expect.objectContaining({ label: "Unlabeled field", sensitive: true }),
+  ]);
+  expect(await fill(page, scan.scanId, scan.fields[2].id, "pm")).toMatchObject({
+    ok: true,
+  });
+  await expect(page.getByText("Afternoon").locator("input")).toBeChecked();
 });
 
 test("rejects moved, replaced, constrained, and prefilled controls", async ({
