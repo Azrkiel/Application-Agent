@@ -42,6 +42,19 @@ const cases = [
   },
 ] as const;
 
+const hostedFixtures: Partial<
+  Record<(typeof cases)[number]["platform"], { url: string; manual: string }>
+> = {
+  greenhouse: {
+    url: "https://job-boards.greenhouse.io/synthetic/jobs/1234",
+    manual: "Street address",
+  },
+  lever: {
+    url: "https://jobs.lever.co/synthetic/01234567-89ab-4def-8123-456789abcdef/apply",
+    manual: "Application reference",
+  },
+};
+
 test.skip(process.env.AA_TEST_PROTOTYPE === "1", "Requires encrypted memory.");
 
 for (const fixture of cases) {
@@ -53,14 +66,19 @@ for (const fixture of cases) {
     const copy = await mkdtemp(join(tmpdir(), "application-agent-ats-"));
     let context: BrowserContext | undefined;
     try {
+      const hosted = hostedFixtures[fixture.platform];
+      const url =
+        hosted?.url ??
+        `http://127.0.0.1:8765/fixtures/ats/${fixture.platform}.html`;
+      const origin = new URL(url).origin;
+      const genericUrl = origin + "/synthetic-generic";
       await cp(resolve("apps/extension/.output/chrome-mv3"), copy, {
         recursive: true,
       });
       const manifestPath = join(copy, "manifest.json");
       const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-      // These fixtures exercise the generic scanner and exact approval flow.
-      // The manifest override grants only the local origin for this harness.
-      manifest.host_permissions = ["http://127.0.0.1/*"];
+      // The copied package can access only the routed fixture origin.
+      manifest.host_permissions = [origin + "/*"];
       await writeFile(manifestPath, JSON.stringify(manifest));
       context = await chromium.launchPersistentContext("", {
         channel: "chromium",
@@ -68,16 +86,26 @@ for (const fixture of cases) {
         args: [
           "--disable-extensions-except=" + copy,
           "--load-extension=" + copy,
+          ...(hosted ? ["--host-resolver-rules=MAP * ~NOTFOUND"] : []),
         ],
       });
+      if (hosted) {
+        const body = await readFile(
+          `prototype/fixtures/ats/${fixture.platform}.html`,
+          "utf8",
+        );
+        await context.route(/^https?:\/\//, (route) =>
+          [url, genericUrl].includes(route.request().url())
+            ? route.fulfill({ contentType: "text/html", body })
+            : route.abort(),
+        );
+      }
       const worker =
         context.serviceWorkers()[0] ??
         (await context.waitForEvent("serviceworker"));
       const page = await context.newPage();
       let filePickers = 0;
       page.on("filechooser", () => filePickers++);
-      const origin = "http://127.0.0.1:8765";
-      const url = `${origin}/fixtures/ats/${fixture.platform}.html`;
       await context.addInitScript((fixtureOrigin) => {
         if (window.location.origin !== fixtureOrigin) return;
         document.addEventListener("DOMContentLoaded", () => {
@@ -123,19 +151,23 @@ for (const fixture of cases) {
       await panel.goto(
         `chrome-extension://${new URL(worker.url()).hostname}/sidepanel.html`,
       );
-      await panel.evaluate(async (fixtureUrl) => {
-        const query = chrome.tabs.query.bind(chrome.tabs);
-        const fixtureQuery = { url: "http://127.0.0.1:8765/*" };
-        const tabId = (await query(fixtureQuery)).find(
-          (tab) => tab.url === fixtureUrl,
-        )?.id;
-        if (tabId === undefined) throw Error("Missing synthetic fixture tab.");
-        chrome.tabs.query = (async () => {
-          const tabs = await query(fixtureQuery);
-          const active = tabs.find((tab) => tab.active);
-          return active ? [active] : tabs.filter((tab) => tab.id === tabId);
-        }) as typeof query;
-      }, url);
+      await panel.evaluate(
+        async ({ fixtureUrl, fixtureOrigin }) => {
+          const query = chrome.tabs.query.bind(chrome.tabs);
+          const fixtureQuery = { url: fixtureOrigin + "/*" };
+          const tabId = (await query(fixtureQuery)).find(
+            (tab) => tab.url === fixtureUrl,
+          )?.id;
+          if (tabId === undefined)
+            throw Error("Missing synthetic fixture tab.");
+          chrome.tabs.query = (async () => {
+            const tabs = await query(fixtureQuery);
+            const active = tabs.find((tab) => tab.active);
+            return active ? [active] : tabs.filter((tab) => tab.id === tabId);
+          }) as typeof query;
+        },
+        { fixtureUrl: url, fixtureOrigin: origin },
+      );
       for (const label of ["Passphrase", "Confirm passphrase"])
         await panel
           .getByLabel(label, { exact: true })
@@ -144,9 +176,15 @@ for (const fixture of cases) {
         .getByRole("button", { name: "Create encrypted memory" })
         .click();
       await panel.getByText("Applicant memory", { exact: true }).click();
-      for (const [question, answer] of [fixture.approved, fixture.unapproved]) {
+      const facts = [fixture.approved, fixture.unapproved];
+      for (const [question, answer] of facts) {
         await panel.locator("#question").fill(question);
         await panel.locator("#answer").fill(answer);
+        await panel.locator("#remember").click();
+      }
+      if (hosted) {
+        await panel.locator("#question").fill(hosted.manual);
+        await panel.locator("#answer").fill("Synthetic manual value");
         await panel.locator("#remember").click();
       }
       if (checksSession) await page.bringToFront();
@@ -166,6 +204,7 @@ for (const fixture of cases) {
         fixture.protected,
         fixture.custom,
         "Résumé upload",
+        ...(hosted ? [hosted.manual] : []),
       ]) {
         await expect(row(label)).toContainText("manual");
         await expect(approval(label)).toHaveCount(0);
@@ -260,6 +299,15 @@ for (const fixture of cases) {
       );
       expect(filePickers).toBe(0);
       expect(page.url()).toBe(url);
+      if (hosted) {
+        await expect(page.locator("[data-adapter]")).toBeEmpty();
+        await page.goto(genericUrl);
+        await panel.locator("#scan").click();
+        await expect(row(hosted.manual)).toContainText("verified");
+        await expect(approval(hosted.manual)).not.toBeChecked();
+        await expect(page.locator("[data-adapter]")).toBeEmpty();
+        await expect(page.locator("form")).toHaveAttribute("data-actions", "");
+      }
     } finally {
       await context?.close();
       await rm(copy, { recursive: true, force: true });

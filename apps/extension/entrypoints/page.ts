@@ -1,4 +1,5 @@
 import { defineUnlistedScript } from "wxt/utils/define-unlisted-script";
+import { applicationAdapter, type AtsAdapter } from "../src/ats-adapters";
 import { manual, type Field } from "../src/core";
 import type { PageBridge } from "../src/page-client";
 
@@ -299,7 +300,11 @@ function* candidates(
   }
 }
 
-function snapshot(element: Candidate, id: string): Row | null {
+function snapshot(
+  element: Candidate,
+  id: string,
+  adapter: AtsAdapter | undefined,
+): Row | null {
   if (!visible(element)) return null;
   const input = element instanceof HTMLInputElement ? element : null;
   const nativeManual = input !== null && manualInputTypes.has(input.type);
@@ -422,6 +427,9 @@ function snapshot(element: Candidate, id: string): Row | null {
   }
   const protectedField =
     input?.type === "password" ||
+    members.some((member) =>
+      adapter?.requiresManual(member, context, groupName),
+    ) ||
     (named && sensitive(element, name)) ||
     members.some((member) => sensitive(member, label(member))) ||
     context.some((node) => {
@@ -482,7 +490,12 @@ function validTextValue(
   );
 }
 
-function fill(row: Row, value: string, sessionIsCurrent: () => boolean) {
+function fill(
+  row: Row,
+  value: string,
+  adapter: AtsAdapter | undefined,
+  sessionIsCurrent: () => boolean,
+) {
   const first = row.elements[0];
   const target = row.choice ? row.choice.get(value) : first;
   if (
@@ -528,7 +541,7 @@ function fill(row: Row, value: string, sessionIsCurrent: () => boolean) {
       pathOf(target).join(".") !== path
     )
       return false;
-    const current = snapshot(first, row.field.id);
+    const current = snapshot(first, row.field.id, adapter);
     return current !== null && sameRow(row, current);
   };
   setter.call(target, intended);
@@ -563,6 +576,7 @@ function createBridge(): PageBridge {
   let scanId = "";
   let sessionId = "";
   let scannedUrl = "";
+  let adapter: AtsAdapter | undefined;
   let rows = new Map<string, Row>();
   let memberIds = new Map<Node, string>();
   let guardedIds = new Map<Element, Set<string>>();
@@ -655,8 +669,9 @@ function createBridge(): PageBridge {
       const next = new Map<string, Row>();
       scanId = crypto.randomUUID();
       scannedUrl = location.href;
+      adapter = applicationAdapter(scannedUrl);
       for (const element of candidates(document, observe)) {
-        const row = snapshot(element, "");
+        const row = snapshot(element, "", adapter);
         if (!row) continue;
         const old = previous.get(element);
         row.field.id =
@@ -718,7 +733,7 @@ function createBridge(): PageBridge {
       const row = rows.get(fieldId);
       if (!row) return { ok: false, reason: "Rescan" };
 
-      const current = snapshot(row.elements[0], fieldId);
+      const current = snapshot(row.elements[0], fieldId, adapter);
       if (
         !current ||
         retired.has(fieldId) ||
@@ -732,6 +747,7 @@ function createBridge(): PageBridge {
       return fill(
         current,
         value,
+        adapter,
         () =>
           !navigated && location.href === scannedUrl && expectedId === scanId,
       );
