@@ -7,8 +7,8 @@ export type PageScan = Omit<Scan, "sessionId"> & {
   scope: string;
 };
 type Result = { ok: boolean; reason: string };
-type FieldTarget = { documentId: string; scanId: string; fieldId: string };
 type ChildFrame = { documentId: string; frameId: number };
+type FieldTarget = ChildFrame & { scanId: string; fieldId: string };
 type Children = {
   targets: Map<string, FieldTarget>;
   observed: Map<string, string | undefined>;
@@ -60,7 +60,11 @@ export async function assertCurrentPage(page: PageScan) {
     func: useFrame,
     args: [page.url, { kind: "current", scanId: page.scanId }],
   });
-  if (top?.frameId !== 0 || top.result !== true)
+  if (
+    top?.frameId !== 0 ||
+    top.documentId !== page.documentId ||
+    top.result !== true
+  )
     throw Error("The application changed. Scan the current page.");
 }
 
@@ -188,6 +192,7 @@ async function scanChildren(page: PageScan) {
         const id = "frame-" + frame.frameId + "-" + field.id;
         targets.set(id, {
           documentId: frame.documentId,
+          frameId: frame.frameId,
           scanId: child.scanId,
           fieldId: field.id,
         });
@@ -211,13 +216,18 @@ export async function scanPage(previous?: PageScan): Promise<PageScan> {
 
   // Automatic scans reuse only the bridge in the already granted document.
   // Even a same-URL reload needs a fresh explicit scan.
-  const target = previous
-    ? { tabId: tab.id, documentIds: [previous.documentId] }
-    : { tabId: tab.id, frameIds: [0] };
-  if (!previous)
-    await chrome.scripting.executeScript({ target, files: ["page.js"] });
+  let documentId = previous?.documentId;
+  if (!documentId) {
+    const [injection] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id, frameIds: [0] },
+      files: ["page.js"],
+    });
+    if (injection?.frameId !== 0 || !injection.documentId)
+      throw Error("Could not reach the active application document.");
+    documentId = injection.documentId;
+  }
   const [result] = await chrome.scripting.executeScript({
-    target,
+    target: { tabId: tab.id, documentIds: [documentId] },
     func: useFrame,
     args: [tab.url, { kind: "scan" }],
   });
@@ -226,7 +236,7 @@ export async function scanPage(previous?: PageScan): Promise<PageScan> {
     !scan ||
     typeof scan !== "object" ||
     !("fields" in scan) ||
-    !result.documentId ||
+    result.documentId !== documentId ||
     result.frameId !== 0
   )
     throw Error("Could not scan this application.");
@@ -235,7 +245,7 @@ export async function scanPage(previous?: PageScan): Promise<PageScan> {
   const page = {
     ...snapshot,
     tabId: tab.id,
-    documentId: result.documentId,
+    documentId,
     scope,
   };
   sessionIds.set(page, sessionId);
@@ -290,10 +300,11 @@ export async function fillApproved(
       }
       await assertCurrentPage(page);
       const frame = childFrames.get(page)?.targets.get(proposal.id);
+      const documentId = frame?.documentId ?? page.documentId;
       const [injection] = await chrome.scripting.executeScript({
         target: {
           tabId: page.tabId,
-          documentIds: [frame?.documentId ?? page.documentId],
+          documentIds: [documentId],
         },
         func: useFrame,
         args: [
@@ -308,7 +319,13 @@ export async function fillApproved(
         ],
       });
       const result = injection?.result;
-      if (result && typeof result === "object" && "ok" in result) {
+      if (
+        injection?.documentId === documentId &&
+        injection.frameId === (frame?.frameId ?? 0) &&
+        result &&
+        typeof result === "object" &&
+        "ok" in result
+      ) {
         if (result.ok) count++;
         else firstFailure ??= result.reason;
       } else firstFailure ??= "Rescan the page.";

@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import type {} from "../../apps/extension/src/page-client";
 
 const builtBridge = resolve("apps/extension/.output/chrome-mv3/page.js");
@@ -24,6 +26,68 @@ function fill(page: Page, scanId: string, fieldId: string, value: string) {
     { scanId, fieldId, value },
   );
 }
+
+test("fills an actual React controlled input and updates the component state", async ({
+  page,
+}) => {
+  await openFixture(page, '<form id="root"></form>');
+  const fromExtension = createRequire(resolve("apps/extension/package.json"));
+  const react = fromExtension.resolve("react");
+  const reactDom = fromExtension.resolve("react-dom");
+  const scheduler = createRequire(reactDom).resolve("scheduler");
+  const modules = {
+    react: join(dirname(react), "cjs/react.production.js"),
+    "react-dom": join(dirname(reactDom), "cjs/react-dom.production.js"),
+    "react-dom/client": join(
+      dirname(reactDom),
+      "cjs/react-dom-client.production.js",
+    ),
+    scheduler: join(dirname(scheduler), "cjs/scheduler.production.js"),
+  };
+  const wrappers = await Promise.all(
+    Object.entries(modules).map(async ([name, path]) => {
+      const source = await readFile(path, "utf8");
+      return `${JSON.stringify(name)}: (require, module, exports) => {\n${source}\n}`;
+    }),
+  );
+  await page.addScriptTag({
+    content: `(() => {
+      const sources = { ${wrappers.join(",")} };
+      const loaded = new Map();
+      const require = (name) => {
+        if (loaded.has(name)) return loaded.get(name).exports;
+        const module = { exports: {} };
+        loaded.set(name, module);
+        sources[name](require, module, module.exports);
+        return module.exports;
+      };
+      const { createElement, useState } = require("react");
+      function Fixture() {
+        const [value, setValue] = useState("");
+        return [
+          createElement("label", { key: "label" }, "Controlled name",
+            createElement("input", { value, onChange: (event) => setValue(event.target.value) })
+          ),
+          createElement("output", { key: "state" }, value),
+        ];
+      }
+      require("react-dom/client").createRoot(document.getElementById("root"))
+        .render(createElement(Fixture));
+    })();`,
+  });
+  await expect(page.getByLabel("Controlled name")).toBeEmpty();
+  const scan = await page.evaluate(() =>
+    globalThis.applicationAgentStarter?.scan(),
+  );
+  if (!scan) throw Error("Missing scan.");
+  expect(
+    await fill(page, scan.scanId, scan.fields[0].id, "Jordan"),
+  ).toMatchObject({
+    ok: true,
+  });
+  await expect(page.getByLabel("Controlled name")).toHaveValue("Jordan");
+  await expect(page.locator("output")).toHaveText("Jordan");
+});
 
 test("scans standard choices and exposes ambiguous widgets as manual", async ({
   page,
@@ -105,11 +169,70 @@ test("scans standard choices and exposes ambiguous widgets as manual", async ({
     "Are you legally authorized to work in the United States?",
   ]) {
     const row = field(label);
-    expect(row).toMatchObject({ sensitive: true, options: [] });
+    expect(row).toMatchObject({ sensitive: true });
     expect(await fill(page, scan.scanId, row.id, "fixture")).toMatchObject({
       ok: false,
     });
   }
+  expect(field("Topics").options).toEqual([
+    { label: "Art", value: "art" },
+    { label: "Math", value: "math" },
+  ]);
+  expect(field("Terms of service").options).toEqual([]);
+});
+
+test("describes accessible manual controls and excludes visible trap markers", async ({
+  page,
+}) => {
+  const scan = await openFixture(
+    page,
+    `<form>
+      <span id="first">Office</span><span id="second">choice</span>
+      <input role="combobox" aria-labelledby="first second" aria-label="Wrong name"
+        aria-required="true" aria-controls="choices" value="South">
+      <div id="choices" role="listbox">
+        <div role="option">South</div><div role="option" aria-disabled="true">North</div>
+      </div>
+      <div contenteditable aria-label="Notes">Applicant notes</div>
+      <div role="radiogroup" aria-label="Schedule">
+        <label><input type="radio" name="schedule" value="am" required>Morning</label>
+        <label><input type="radio" name="schedule" value="pm">Afternoon</label>
+      </div>
+      <fieldset><legend>Legal attestation</legend><label>Name<input></label></fieldset>
+      <input placeholder="Ambiguous prompt">
+      <label>Leave this field blank<input></label>
+      <label>Updated website<input name="candidate_honeypot"></label>
+      <label data-honeypot>Contact<input></label>
+      <label style="content-visibility:hidden">Clipped field<input></label>
+    </form>`,
+  );
+  expect(scan.fields).toEqual([
+    expect.objectContaining({
+      label: "Office choice",
+      sensitive: true,
+      required: true,
+      existingValuePresent: true,
+      options: [{ label: "South", value: "South" }],
+    }),
+    expect.objectContaining({
+      label: "Notes",
+      type: "contenteditable",
+      sensitive: true,
+      existingValuePresent: true,
+    }),
+    expect.objectContaining({
+      label: "Schedule",
+      type: "radio",
+      required: true,
+      sensitive: false,
+    }),
+    expect.objectContaining({ label: "Name", sensitive: true }),
+    expect.objectContaining({ label: "Unlabeled field", sensitive: true }),
+  ]);
+  expect(await fill(page, scan.scanId, scan.fields[2].id, "pm")).toMatchObject({
+    ok: true,
+  });
+  await expect(page.getByText("Afternoon").locator("input")).toBeChecked();
 });
 
 test("rejects moved, replaced, constrained, and prefilled controls", async ({
@@ -234,6 +357,69 @@ test("uses the native setter, validates without invalid or submit events, and ch
   await expect(page.locator("form")).toHaveAttribute(
     "data-events",
     "input change blur input",
+  );
+});
+
+test("retires changed options and detects constraint changes during event delivery", async ({
+  page,
+}) => {
+  const scan = await openFixture(
+    page,
+    `<form>
+      <label>Office<select id="office">
+        <option value="">Choose</option><option value="south">South</option>
+      </select></label>
+      <label>Site-controlled answer<input id="controlled"></label>
+      <label>Independent answer<input id="independent"></label>
+      <button>Submit</button>
+    </form>`,
+  );
+  await page.evaluate(() => {
+    const option = document.querySelector<HTMLOptionElement>('[value="south"]');
+    const controlled = document.querySelector<HTMLInputElement>("#controlled");
+    const form = document.querySelector("form");
+    if (!option || !controlled || !form) throw Error("Missing fixture.");
+    option.disabled = true;
+    option.disabled = false;
+    controlled.addEventListener("input", () => {
+      // Matches the approved value but changes the original field contract.
+      controlled.pattern = "[A-Z]+";
+    });
+    const events: string[] = [];
+    for (const name of [
+      "input",
+      "change",
+      "blur",
+      "invalid",
+      "click",
+      "submit",
+    ]) {
+      form.addEventListener(
+        name,
+        (event) => {
+          events.push(name + ":" + (event.target as Element).id);
+          form.dataset.events = events.join(" ");
+        },
+        true,
+      );
+    }
+  });
+  const [office, controlled, independent] = scan.fields;
+  expect(await fill(page, scan.scanId, office.id, "south")).toMatchObject({
+    ok: false,
+  });
+  expect(await fill(page, scan.scanId, controlled.id, "EXACT")).toMatchObject({
+    ok: false,
+  });
+  expect(await fill(page, scan.scanId, independent.id, "Exact")).toMatchObject({
+    ok: true,
+  });
+  await expect(page.locator("#office")).toHaveValue("");
+  await expect(page.locator("#controlled")).toHaveValue("EXACT");
+  await expect(page.locator("#independent")).toHaveValue("Exact");
+  await expect(page.locator("form")).toHaveAttribute(
+    "data-events",
+    "input:controlled input:independent change:independent blur:independent",
   );
 });
 
