@@ -202,7 +202,11 @@ async function scanChildren(page: PageScan) {
 
 export async function scanPage(previous?: PageScan): Promise<PageScan> {
   const tab = await activeTab();
-  if (!tab.url || (previous && tab.id !== previous.tabId))
+  if (!tab.url)
+    throw Error(
+      "Click the Application Agent toolbar icon on this tab, then scan.",
+    );
+  if (previous && tab.id !== previous.tabId)
     throw Error("Application changed. Scan the current page.");
 
   // Automatic scans reuse only the bridge in the already granted document.

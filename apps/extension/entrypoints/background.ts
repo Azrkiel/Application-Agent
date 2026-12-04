@@ -4,9 +4,19 @@ import { ATS_PLATFORMS, atsPlatforms, detectApplication } from "../src/ats";
 const badgeKey = "applicationDetectionBadgeTabs";
 
 export default defineBackground(() => {
-  void chrome.sidePanel
-    .setPanelBehavior({ openPanelOnActionClick: true })
-    .catch(console.error);
+  // Native action-to-panel toggling can bypass the activeTab grant. Reset
+  // the saved behavior from older builds and open from the action gesture.
+  const resetPanelBehavior = () => {
+    void chrome.sidePanel
+      .setPanelBehavior({ openPanelOnActionClick: false })
+      .catch(console.error);
+  };
+  resetPanelBehavior();
+  chrome.runtime.onInstalled.addListener(resetPanelBehavior);
+  chrome.runtime.onStartup.addListener(resetPanelBehavior);
+  chrome.action.onClicked.addListener(({ windowId }) => {
+    void chrome.sidePanel.open({ windowId }).catch(console.error);
+  });
 
   let origins: string[] = [];
   let queue = Promise.resolve();

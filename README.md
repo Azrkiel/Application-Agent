@@ -4,7 +4,7 @@ Application Agent is a local-first Chrome extension for job applications. It sto
 
 ## Install the development build
 
-Use desktop Chrome or Chromium, Node.js 24, and pnpm 11.25.0. Python and uv are needed for the optional API and repository tests.
+Use desktop Chrome or Chromium 116 or later, Node.js 24, and pnpm 11.25.0. Python and uv are needed for the optional API and repository tests.
 
 ```sh
 pnpm install --frozen-lockfile
