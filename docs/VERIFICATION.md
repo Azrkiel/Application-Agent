@@ -288,3 +288,58 @@ The exact packaged extension passed in a fresh profile and in a profile upgraded
 | ZIP | `pnpm build`, `python3 scripts/package-extension.py`, `python3 -m zipfile -t dist/application-agent-chrome.zip` and `sha256sum dist/application-agent-chrome.zip` passed. The seven-entry archive contains the root MV3 manifest, its versioned worker and the referenced side panel. SHA-256 `7cea3aa6b07778117e0fe04e8b0dff27deafccbe75f31402bb3787d1edcaa76f`. |
 
 Linux toolbar-only scanning after restart is verified. Windows acceptance requires a connection to the isolated Windows profile.
+
+## December 4 M4 browser verification
+
+M4 branched from recovered Chrome 0.1.1 tip `3c205595d64cc6ce328feb04e5edf12609b2575a`. The fresh checkout initially resolved to `af6b5cc38ecab8e3839200c4a52e378bbd03e7f6`. Before editing, `git status -sb`, `git rev-parse HEAD`, and `git ls-remote` identified the clean checkout and its remote. GitHub did not resolve `3c20559` or `dabae15` at that point. After the recovery ref appeared, `git fetch origin refs/heads/recovery/application-agent-0.1.1:refs/heads/recovered-0.1.1` restored four commits with their original SHAs. The intervening changes covered onboarding, fact correction, the toolbar action, and verification. `git merge-base --is-ancestor` confirmed both `f6c3d990293091c9511d0749e8f696dd8485f79b` and `dabae158119fe89b3e4f2d155723cf54ba65c334` in the recovered history. M4 uses the separate `build/m4-browser` worktree. [Recovery branch](https://github.com/Azrkiel/Application-Agent/tree/recovery/application-agent-0.1.1) · [Draft PR](https://github.com/Azrkiel/Application-Agent/pull/6)
+
+The frozen synthetic suite and ZIP used source commit `7262e2769f011bed5d63e75aaedc6957b93bcefe`. Native Chrome tested the identical ZIP with the profile-cleanup retry in harness commit `6b0f797e485558108aa4121dd793657295208746`. The test environment was Ubuntu 24.04.5 LTS, Node 24.22.3, pnpm 11.25.0, CPython 3.12.14, and Playwright-managed Chromium 145.0.7632.6. The native smoke used Google Chrome for Testing 145.0.7632.6.
+
+| Check | Exact command and result |
+| --- | --- |
+| Frozen install and static checks | `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck`, and `pnpm --filter @application-agent/contracts schema:check` passed on Noble. |
+| Prototype and Vitest | `pnpm test --maxWorkers=2` passed 5 prototype and 384 Vitest tests. Local retrieval p95 was 50.30 ms on 10,000 facts. |
+| API | In `apps/api`, `uv sync --locked` and `uv run --locked pytest` passed 108 tests. |
+| Focused browser checks | `pnpm test:e2e tests/e2e/browser-controls.spec.ts tests/e2e/ats-controls.spec.ts tests/e2e/frame-controls.spec.ts --workers=1` passed 16 cases. `pnpm test:e2e tests/e2e/browser-controls.spec.ts -g "actual React" --workers=1` and `pnpm test:e2e tests/e2e/ats-controls.spec.ts -g greenhouse --workers=1` separately passed the React state and approved-batch partial failure checks. Adapter implementation was exercised first with `-g 'greenhouse\|lever'`, then with `-g 'ashby\|workday'` against the ATS spec and one worker. Both pairs passed on the Debian development host before the Noble rerun. |
+| Packaged Chromium | `pnpm exec playwright install chromium` supplied the pinned browser. On Noble, `pnpm test:e2e --workers=1 --reporter=list` passed 23 cases in 1.1 minutes. The 100-control scan measured 7.90 ms p95. The fixture tests use the build output and add test grants only to isolated copies. |
+| Production ZIP | `pnpm build`, `python3 scripts/package-extension.py`, `python3 -m zipfile -t dist/application-agent-chrome.zip`, and `sha256sum dist/application-agent-chrome.zip` passed. `diff -qr apps/extension/.output/chrome-mv3 /workspace/scratch/m4-work/final-extension` verified the extracted ZIP matched the production output. It has seven entries, including root MV3 manifest 0.1.1, `background-0-1-1.js`, and `sidepanel.html`. ZIP SHA-256 is `6ede14d35fe59b9071cfaff85729126c6f7080b54bb6601434fe303f4b95d5bf`. |
+| Hosted CI | Both PR jobs passed for the tested source. `gh run download` received HTTP 403 from the artifact redirect. The GitHub connector download succeeded. Both ZIP layers passed `python3 -m zipfile -t` and `cmp` found the inner ZIP byte-identical to the Noble build. [CI run](https://github.com/Azrkiel/Application-Agent/actions/runs/47280618665) · [Artifact](https://github.com/Azrkiel/Application-Agent/actions/runs/47280618665/artifacts/15816110864) |
+
+The matching Playwright Noble image downloaded but its Docker VFS container creation failed with `ENOSPC`. That also interrupted an early host typecheck. The retry removed the downloaded image and used the `ubuntu:24.04` base with `pnpm exec playwright install-deps chromium`, then ran the frozen install and checks in Noble. The first locked API run failed TLS verification. The retry trusted the execution environment's CA bundle through `SSL_CERT_FILE` and `UV_SYSTEM_CERTS=true`. An early adapter pass found an unnecessary regex escape in lint. The committed correction passed lint and both hosted PR jobs. The production build emitted Rollup notices about dependency annotations and the existing large chunks.
+
+### Native toolbar and session isolation
+
+The native harness loaded the extracted ZIP without editing the manifest. It used an isolated signed-out Chrome profile, a 1440 × 900 Xvfb display, and a pinned icon set through the new profile's preferences. `xdotool` clicked the real toolbar action, reloaded with Ctrl+R, and opened the second tab with Ctrl+T and address entry. DevTools inspected the real `SIDE_PANEL` context, exercised its controls and same-document history navigation, and used `Target.closeTarget` to stop the extension worker. The next pinned-icon click started a worker with a different target ID. Chrome showed the active tab URL only after the appropriate toolbar grant. `chrome.permissions.getAll()` reported an empty origin list both before and after the checks. [Chrome activeTab](https://developer.chrome.com/docs/extensions/develop/concepts/activeTab) · [Chrome scripting targets](https://developer.chrome.com/docs/extensions/reference/api/scripting) · [Chrome Side Panel](https://developer.chrome.com/docs/extensions/reference/api/sidePanel)
+
+```sh
+# Fixture server in a separate terminal
+python3 -m http.server 8776 --bind 127.0.0.1 --directory prototype
+
+# Smoke test
+python3 -m zipfile -e dist/application-agent-chrome.zip /workspace/scratch/m4-work/final-extension
+AA_CHROME=/workspace/scratch/m4-work/cft/chrome-linux64/chrome \
+AA_UNPACKED=/workspace/scratch/m4-work/final-extension \
+timeout 70s xvfb-run -a -s '-screen 0 1440x900x24' \
+  /opt/m4-tools/node/bin/node scripts/smoke-native-chrome.mjs
+```
+
+A different SPA application in the same document did not receive the first application's scoped answer or approval. Returning to the original application required a new approval. Reloading at the same URL replaced the document and cleared the review. A second tab at that URL had a different tab ID, withheld its URL from the extension until its own toolbar click, and required its own scan and approval. Only the second tab received the approved value. The existing second-tab value stayed untouched. Packaged Chromium separately verified the exact same-origin frame and refused the foreign and stale frames.
+
+Initial native harness attempts encountered a Chrome startup delay, an extra password field in the closed backup section, and a click before the toolbar rendered. The harness now waits for DevTools, selects the setup inputs by name, and waits for the real panel. The final-package test first passed its browser assertions but exited with `ENOTEMPTY` during temporary-profile cleanup. The cleanup retry passed with the same ZIP. The previous 0.1.0-to-0.1.1 upgrade result remains recorded above.
+
+### Scanner, filler, and adapter acceptance
+
+AA-041 covered visible enabled native inputs, textareas, selects, radio groups, and checkbox groups, plus manual descriptors for rich text, ARIA comboboxes, multi-option checkbox groups, multi-selects, file inputs, and ambiguous or unlabeled fields. Hidden, disabled, inert, transparent, and marked honeypot fields remain outside the fill path. Closed shadow roots and inaccessible cross-origin frames require direct page interaction.
+
+AA-042 covered exact value approval and a separate fill action, the original target and label/option identity, native constraint checks before input events, changed options, moved and replaced controls, immediate post-event readback, real React state, and partial failure reporting. In the Greenhouse batch, a site handler populated a second approved field during the first write. One field was filled, the second value was preserved, and the panel reported the rejected write. Existing answers require direct applicant edits. Synthetic observers recorded zero clicks, file chooser openings, or submissions. The Workday certification and Continue controls stayed untouched.
+
+| ATS | Synthetic result |
+| --- | --- |
+| Greenhouse | First name filled correctly. A structured location presented as a plain text field stayed manual. Partial fill preserved the site-entered value. |
+| Lever | Full name filled correctly. A policy identifier presented as a plain text field stayed manual. |
+| Ashby | Office preference filled correctly. An attachment path presented as a plain text field stayed manual. |
+| Workday | Phone filled correctly. A neutral control in Voluntary disclosures stayed manual. Appending a question retained the unchanged approval and wrote nothing until the explicit fill. |
+
+Each matching route and its generic fallback used the same local HTML, DNS was disabled, and the harness fulfilled only its two synthetic URLs. The adapter-specific row returned to ordinary review on the generic route. [Platform fixtures and official sources](../prototype/fixtures/ats/README.md)
+
+Isolated Windows toolbar, access, and session acceptance stays open for AA-040. AA-044 live ATS checks require separate authorization and observation for each platform. The existing review path supplied the synthetic approval handoff. M2/M3 contract confirmation and integration against its branch remain pending in the draft PR. Live provider billing, Chrome Web Store publication, and deployment require separate authorization.
