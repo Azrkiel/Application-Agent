@@ -296,16 +296,45 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     const email = fields
       .locator("article")
       .filter({ hasText: "Email address" });
+    await expect(fields.locator('textarea[name="answer"]:visible')).toHaveCount(
+      1,
+    );
+    await expect(email.locator("textarea[name=answer]")).toBeVisible();
     await email.locator("textarea[name=answer]").fill("jordan@example.test");
     await email.getByRole("combobox").selectOption("global");
-    await email.getByRole("button", { name: /Confirm and/ }).click();
+    await email.getByRole("button", { name: "Review answer" }).click();
+    const emailPreview = email.getByRole("region", { name: "Fact to confirm" });
+    await expect(emailPreview).toContainText("jordan@example.test");
+    await expect(emailPreview).toContainText("All applications");
+    await expect(page.getByLabel("Email address")).toBeEmpty();
+    await email.getByRole("button", { name: "Confirm and remember" }).click();
     await expect(email).toContainText("jordan@example.test");
 
     const phone = fields.locator("article").filter({ hasText: "Phone number" });
     await phone.locator("textarea[name=answer]").fill("555-0101");
     await phone.getByRole("combobox").selectOption("application");
-    await phone.getByRole("button", { name: /Confirm and/ }).click();
+    await phone.getByRole("button", { name: "Review answer" }).click();
+    await expect(
+      phone.getByRole("region", { name: "Fact to confirm" }),
+    ).toContainText("This application only");
+    await phone.getByRole("button", { name: "Confirm and remember" }).click();
     await expect(phone).toContainText("555-0101");
+
+    const university = fields
+      .locator("article")
+      .filter({ hasText: "University" });
+    await university
+      .locator("textarea[name=answer]")
+      .fill("Discarded University");
+    await university.getByRole("button", { name: "Review answer" }).click();
+    await university.getByRole("button", { name: "Decline to answer" }).click();
+    await expect(university).toContainText("Question declined");
+    const github = fields.locator("article").filter({ hasText: "GitHub URL" });
+    await github.getByRole("button", { name: "Skip question" }).click();
+    await expect(github).toContainText("Question skipped");
+    await expect(panel.locator("#facts")).not.toContainText(
+      "Discarded University",
+    );
 
     await panel.getByText("Draft a written response", { exact: true }).click();
     await panel
