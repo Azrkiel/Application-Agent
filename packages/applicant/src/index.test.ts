@@ -151,6 +151,38 @@ describe("onboarding interview", () => {
     ).toBe("contact-name");
   });
 
+  it("rechecks corrected, missing and conflicting facts after a saved confirmation", () => {
+    const name = fact("full name");
+    const accepted = recordInterviewDecision(
+      createInterview(owner),
+      onboardingQuestions,
+      [name],
+      now,
+      "contact-name",
+      { kind: "confirmed", factId: name.id },
+    );
+    const correction = fact("full name", {
+      id: "correction",
+      supersedesId: name.id,
+      value: { kind: "text", value: "Corrected synthetic answer" },
+    });
+    const previous = { ...name, state: "superseded" as const };
+
+    expect(
+      nextInterviewQuestion(
+        accepted,
+        onboardingQuestions,
+        [previous, correction],
+        now,
+      )?.id,
+    ).toBe("contact-email");
+    for (const records of [[previous], [name, correction]]) {
+      expect(
+        nextInterviewQuestion(accepted, onboardingQuestions, records, now)?.id,
+      ).toBe("contact-name");
+    }
+  });
+
   it("treats conflicting, wrong-owner, candidate and out-of-scope facts as insufficient", () => {
     const state = createInterview(owner);
     const first = fact("full name");

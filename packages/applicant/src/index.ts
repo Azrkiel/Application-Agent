@@ -202,6 +202,35 @@ function distinctFactValues(facts: readonly Fact[]) {
   ).size;
 }
 
+export function summarizeInterview(
+  state: InterviewState,
+  questions: readonly InterviewQuestion[],
+  facts: readonly Fact[],
+  now: Date,
+  context: InterviewContext = {},
+) {
+  const latestDecision = new Map(
+    state.decisions.map((decision) => [decision.questionId, decision.kind]),
+  );
+  const uniqueQuestions = [
+    ...new Map(questions.map((question) => [question.id, question])).values(),
+  ];
+  uniqueQuestions.sort((a, b) => a.priority - b.priority);
+
+  return uniqueQuestions.map((question) => {
+    const decision = latestDecision.get(question.id);
+    if (decision === "skipped" || decision === "declined")
+      return { question, status: decision };
+
+    const values = distinctFactValues(
+      currentQuestionFacts(facts, state, question, now, context),
+    );
+    const status =
+      values === 1 ? "confirmed" : values > 1 ? "conflict" : "missing";
+    return { question, status } as const;
+  });
+}
+
 export function nextInterviewQuestion(
   state: InterviewState,
   questions: readonly InterviewQuestion[],
@@ -209,38 +238,10 @@ export function nextInterviewQuestion(
   now: Date,
   context: InterviewContext = {},
 ): InterviewQuestion | null {
-  const timestamp = now.toISOString();
-  const latestDecision = new Map(
-    state.decisions.map((decision) => [decision.questionId, decision]),
-  );
-  const uniqueQuestions = [
-    ...new Map(questions.map((question) => [question.id, question])).values(),
-  ];
-  uniqueQuestions.sort((a, b) => a.priority - b.priority);
-
   return (
-    uniqueQuestions.find((question) => {
-      const decision = latestDecision.get(question.id);
-      if (decision?.kind === "skipped" || decision?.kind === "declined")
-        return false;
-      if (decision?.kind === "confirmed") {
-        const priorFact = facts.find(
-          (fact) =>
-            fact.id === decision.factId &&
-            matchesQuestion(fact, state.ownerId, question, context),
-        );
-        if (!priorFact || isCurrent(priorFact, timestamp)) return false;
-      }
-
-      const current = currentQuestionFacts(
-        facts,
-        state,
-        question,
-        now,
-        context,
-      );
-      return distinctFactValues(current) !== 1;
-    }) ?? null
+    summarizeInterview(state, questions, facts, now, context).find(
+      ({ status }) => status === "missing" || status === "conflict",
+    )?.question ?? null
   );
 }
 

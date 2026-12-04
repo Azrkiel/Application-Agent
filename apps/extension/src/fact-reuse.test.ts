@@ -1,9 +1,9 @@
 import { expect, it } from "vitest";
 import { eligibleFacts, type Memory } from "@application-agent/memory";
 import { reviseFactScope } from "./fact-reuse";
-import { factRecord } from "./vault";
+import { factRecord, sourceRecord } from "./vault";
 
-it("revises only reuse metadata and invalidates old fact references", () => {
+it("revises only reuse metadata and invalidates old fact references", async () => {
   const memory: Memory = {
     ownerId: crypto.randomUUID(),
     revision: 1,
@@ -12,6 +12,27 @@ it("revises only reuse metadata and invalidates old fact references", () => {
     documents: [],
     spans: [],
   };
+  const source = await sourceRecord(
+    memory,
+    "resume",
+    "Synthetic résumé",
+    "Steel coupons",
+  );
+  const spanId = crypto.randomUUID();
+  memory.documents.push(source);
+  memory.spans.push({
+    id: spanId,
+    ownerId: memory.ownerId,
+    schemaVersion: 1,
+    revision: 1,
+    createdAt: source.createdAt,
+    updatedAt: source.updatedAt,
+    sourceId: source.id,
+    sourceRevision: source.revision,
+    quote: source.text,
+    start: 0,
+    end: source.text.length,
+  });
   const fact = {
     ...factRecord(
       memory,
@@ -20,7 +41,7 @@ it("revises only reuse metadata and invalidates old fact references", () => {
       { kind: "global" },
       true,
     ),
-    sourceSpanIds: [crypto.randomUUID()],
+    sourceSpanIds: [spanId],
   };
   const application = crypto.randomUUID();
   memory.facts.push(fact);

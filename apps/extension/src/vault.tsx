@@ -15,6 +15,7 @@ import {
   type ReconciliationDifference,
 } from "@application-agent/memory";
 import {
+  formatValue,
   isApplicationMotivation,
   isApplicationScoped,
 } from "@application-agent/agent-core";
@@ -598,7 +599,6 @@ export function matchingFacts(
 ): Profile["facts"] {
   return eligibleFacts(memory, lookup(page, question)).flatMap((fact) =>
     fact.state === "confirmed" &&
-    fact.value.kind === "text" &&
     !manual(fact.canonicalKey) &&
     (!(
       isApplicationMotivation(fact.canonicalKey) ||
@@ -609,7 +609,7 @@ export function matchingFacts(
           {
             id: fact.id,
             question: fact.canonicalKey,
-            answer: fact.value.value,
+            answer: formatValue(fact.value),
             scope: "global",
             confirmed: true as const,
           },

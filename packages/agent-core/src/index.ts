@@ -119,10 +119,24 @@ export function prepareDraft(
     values.set(key, matches);
   }
 
+  const shareableSpans = new Set<string>();
+  if (rules.sharing === "outbound") {
+    const shareableSources = new Set(
+      memory.documents
+        .filter((source) => source.sharingConsent)
+        .map(({ id }) => id),
+    );
+    for (const span of memory.spans) {
+      if (shareableSources.has(span.sourceId)) shareableSpans.add(span.id);
+    }
+  }
+
   const evidence = allowed
     .filter(
       (fact) =>
-        (rules.sharing === "local" || fact.sharingConsent) &&
+        (rules.sharing === "local" ||
+          (fact.sharingConsent &&
+            fact.sourceSpanIds.every((id) => shareableSpans.has(id)))) &&
         values.get(fact.canonicalKey + ":" + (fact.entityId ?? ""))?.size === 1,
     )
     .map((fact) => {

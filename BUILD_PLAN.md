@@ -16,9 +16,9 @@ M0 → M1 → M2 → M3 → M4 → M5 → M6 → M7; M8 optional after M7. M3 an
 Exit: installable scaffold, typed contracts, reproducible CI.
 
 ## M1 — Applicant knowledge base (depends M0)
-- [ ] AA-010 Implement Dexie repository and migrations, atomic transactions, stable UUIDs, revision counters, owner partition and repository interfaces. AC: restart persistence, rollback and migration tests.
-- [ ] AA-011 Build onboarding wizard for contact, education, employment, projects, research, leadership, achievements, skills, preferences and availability; optional skip. No inferred values. AC: resume later, clear incomplete states, edit/delete.
-- [ ] AA-012 Fact editor and source viewer with per-claim evidence excerpt, status, scope, date, sensitivity, sharing consent, expiry, supersedes. AC: conflicting facts prevent reuse; correction invalidates downstream approval.
+- [x] AA-010 Implement Dexie repository and migrations, atomic transactions, stable UUIDs, revision counters, owner partition and repository interfaces. AC: restart persistence, rollback and migration tests. [Acceptance evidence](docs/VERIFICATION.md#aa-010-encrypted-vault-acceptance)
+- [x] AA-011 Build onboarding wizard for contact, education, employment, projects, research, leadership, achievements, skills, preferences and availability; optional skip. No inferred values. AC: resume later, clear incomplete states, edit/delete. [Verification](docs/VERIFICATION.md#aa-011-and-aa-012-onboarding-and-fact-correction-acceptance)
+- [x] AA-012 Fact editor and source viewer with per-claim evidence excerpt, status, scope, date, sensitivity, sharing consent, expiry, supersedes. AC: conflicting facts prevent reuse; correction invalidates downstream approval. [Verification](docs/VERIFICATION.md#aa-011-and-aa-012-onboarding-and-fact-correction-acceptance)
 - [x] AA-013 Story bank (situation, task, action, result, exact role, metric, supporting facts), completeness view and direct follow-up. AC: missing result stays missing; no inferred role.
 - [x] AA-014 Export/import versioned encrypted backup, schema/size validation, preview/merge conflict resolution, delete all with confirmation. AC: encrypted roundtrip; corrupted/wrong-password backup fails safely.
 - [x] AA-015 Capture confirmed manual answers through extension UI, distinguish global/employer/job/question/never reuse, explicit consent; never keylog. AC: second application retrieves approved global fact, job answer never leaks to other job.
@@ -28,17 +28,17 @@ Exit: searchable, editable, persistent evidence store; applicant can inspect eve
 - [x] AA-020 Import TXT/MD locally; PDF/DOCX via bundled parsers where feasible or consented local backend (PyMuPDF/python-docx); file magic, max size, extraction timeout, page/paragraph locators, SHA-256 dedupe. AC: synthetic multi-column resume, scanned PDF flagged no text, malformed docs rejected, no external fetch.
 - [x] AA-021 Parse résumé into candidate claims, source spans with offsets and literal quotes; show confirmation queue before admission. AC: every claim traceable; numbers/dates exact; never accept model output automatically.
 - [x] AA-022 Ingest essays separately as voice samples; candidate biographical leads require explicit confirmation. Notes and prior generated drafts not trusted. AC: essay-only claim cannot satisfy a factual field.
-- [ ] AA-023 Build canonical field aliases, entity/experience lookup, lexical ranking and optional embedding adapter. Filter trust/scope/expiry/sensitivity before ranking; exact structured fields bypass AI. AC: top-k gold retrieval test, contradictory entries surfaced, no cross-owner results.
+- [x] AA-023 Build canonical field aliases, entity/experience lookup, lexical ranking and optional embedding adapter. Filter trust/scope/expiry/sensitivity before ranking; exact structured fields bypass AI. AC: top-k gold retrieval test, contradictory entries surfaced, no cross-owner results.
 - [x] AA-024 Onboarding interviewer asks one prioritized unanswered question; save only explicitly confirmed answers. Track skipped/declined, re-ask expired facts only. AC: applicant can stop/resume and no duplicate questions.
 Exit: upload, extract, verify, retrieve, correct and reuse.
 
 ## M3 — Agent pipeline (depends M0–M2)
 - [x] AA-030 Provider interface with fake deterministic provider, manual ChatGPT copy/paste JSON and optional authenticated server API. Configurable model, token budget, timeout/cancel/retry; no ChatGPT cookie or private endpoint access. AC: offline tests and explicit outbound preview; no secret in extension bundle/logs.
-- [ ] AA-031 Field classification and deterministic resolver; classify personal, education, experience, preference, eligibility, sensitive, narrative and manual. AC: exact options/limits respected, uncertain types abstain.
+- [x] AA-031 Field classification and deterministic resolver; classify personal, education, experience, preference, eligibility, sensitive, narrative and manual. AC: exact options/limits respected, uncertain types abstain.
 - [x] AA-032 Orchestrator creates bounded evidence packets per field, drafts with strict output schema, validates claims and source spans, rejects unsupported/contradictory statements; no model write privileges. AC: bogus ID, mismatched quote, invented metric, duplicate field, stale revision rejected.
-- [ ] AA-033 Clarification state machine: unknown with reason + one exact question, answer confirmation, save scope, invalidate old drafts, rerun dependent fields only. AC: no unknown auto-filled and no false verification.
+- [x] AA-033 Clarification state machine: unknown with reason + one exact question, answer confirmation, save scope, invalidate old drafts, rerun dependent fields only. AC: no unknown auto-filled and no false verification.
 - [x] AA-034 Job description parser extracts requirements with literal snippets, labels required/preferred, separates employer statements from applicant evidence. AC: no employer language becomes applicant claims.
-- [ ] AA-035 Review UX with per-field provenance, draft edits, approve, reject, unknown/manual counters, explicit sending and fill actions. AC: edits need revalidation; no auto-submit.
+- [x] AA-035 Review UX with per-field provenance, draft edits, approve, reject, unknown/manual counters, explicit sending and fill actions. AC: edits need revalidation; no auto-submit.
 Exit: end-to-end synthetic app generates grounded answers and learns approved facts.
 
 ## M4 — Browser automation (depends M0 contracts, integrates M3)
@@ -107,6 +107,10 @@ Exit: multi-user production readiness independently assessed.
 ## December 3 cloud partial acceptance
 
 - AA-010. An unlocked session now blocks export, update, and deletion after the persisted encrypted envelope changes. A regression covers a changed revision with identical ciphertext and verifies that the stored row stays intact. Broader schema upgrade and repository interface coverage remain open. [Cloud verification](docs/VERIFICATION.md#december-3-cloud-continuation)
+
+## December 4 native toolbar acceptance
+
+- AA-040. Native Linux Chrome passed toolbar-only access after restart and an in-place unpacked upgrade. A same-URL reload retired approval, and a second tab needed its own temporary grant and approval. Isolated Windows acceptance remains open. [Verification](docs/VERIFICATION.md#december-4-native-toolbar-acceptance)
 
 ## Definition of done
 Code reviewed, unit/integration tests added and passing, no private data, schema and docs updated, error paths exercised, deterministic fixtures, user-facing acceptance demo, release gates respected. A task is not done merely because an agent produced code. Record unsupported behavior explicitly.

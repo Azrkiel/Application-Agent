@@ -49,7 +49,7 @@ const memorySchema = z.strictObject({
 export type Memory = z.infer<typeof memorySchema>;
 
 const envelopeSchema = z.strictObject({
-  version: z.literal(1),
+  version: z.union([z.literal(1), z.literal(2)]),
   ownerId: z.uuid(),
   revision: z.number().int().nonnegative(),
   salt: z.base64().length(24),
@@ -109,7 +109,12 @@ function metadata({
   revision,
   salt,
 }: Omit<Envelope, "nonce" | "ciphertext">) {
-  return encoder.encode(JSON.stringify([version, ownerId, revision, salt]));
+  const header = [version, ownerId, revision, salt];
+  return encoder.encode(
+    JSON.stringify(
+      version === 1 ? header : ["application-agent:vault", ...header],
+    ),
+  );
 }
 
 function validateMemory(input: unknown): Memory {
@@ -175,7 +180,7 @@ async function encrypt(
     throw new Error("Memory exceeds the supported size.");
   const nonce = crypto.getRandomValues(new Uint8Array(12));
   const header = {
-    version: 1 as const,
+    version: 2 as const,
     ownerId: memory.ownerId,
     revision: memory.revision,
     salt,
@@ -230,7 +235,16 @@ export class MemoryConflict extends Error {
   }
 }
 
-export class MemoryDatabase extends Dexie {
+interface VaultRepository {
+  readEnvelope(ownerId: string): Promise<Envelope | undefined>;
+  commitEnvelope(
+    previous: Envelope,
+    next: Envelope | undefined,
+    isUnlocked: () => boolean,
+  ): Promise<void>;
+}
+
+export class MemoryDatabase extends Dexie implements VaultRepository {
   declare vaults: EntityTable<Envelope, "ownerId">;
 
   constructor(name = "application-agent-memory") {
@@ -240,6 +254,27 @@ export class MemoryDatabase extends Dexie {
 
   listOwners() {
     return this.vaults.toCollection().primaryKeys();
+  }
+
+  readEnvelope(ownerId: string) {
+    return this.vaults.get(ownerId);
+  }
+
+  async commitEnvelope(
+    previous: Envelope,
+    next: Envelope | undefined,
+    isUnlocked: () => boolean,
+  ) {
+    await this.transaction("rw", this.vaults, async () => {
+      const current = await this.readEnvelope(previous.ownerId);
+      if (!isUnlocked() || !sameEnvelope(current, previous))
+        throw new MemoryConflict();
+      if (next) {
+        await this.vaults.put(next);
+      } else {
+        await this.vaults.delete(previous.ownerId);
+      }
+    });
   }
 
   async create(passphrase: string) {
@@ -260,7 +295,7 @@ export class MemoryDatabase extends Dexie {
   }
 
   async openVault(ownerId: string, passphrase: string) {
-    const row = await this.vaults.get(ownerId);
+    const row = await this.readEnvelope(ownerId);
     if (!row) throw new Error("Memory vault is missing.");
     const envelope = envelopeSchema.parse(row);
     const { key, memory } = await unlock(envelope, passphrase);
@@ -272,7 +307,7 @@ export class MemoryDatabase extends Dexie {
       throw new Error("Backup exceeds the supported size.");
     const envelope = envelopeSchema.parse(JSON.parse(backup));
     const { key, memory } = await unlock(envelope, passphrase);
-    const exists = Boolean(await this.vaults.get(memory.ownerId));
+    const exists = Boolean(await this.readEnvelope(memory.ownerId));
     // Derive the copy's key during preview so the confirmation action never
     // needs to retain or read the passphrase.
     const copy = exists
@@ -569,7 +604,7 @@ export class MemorySession {
   #envelope: Envelope;
 
   constructor(
-    private readonly database: MemoryDatabase,
+    private readonly repository: VaultRepository,
     envelope: Envelope,
     key: CryptoKey,
     memory: Memory,
@@ -600,12 +635,11 @@ export class MemorySession {
     const next = validateMemory(draft);
     const envelope = await encrypt(next, key, previous.salt);
 
-    await this.database.transaction("rw", this.database.vaults, async () => {
-      const current = await this.database.vaults.get(previous.ownerId);
-      if (this.#key !== key || !sameEnvelope(current, previous))
-        throw new MemoryConflict();
-      await this.database.vaults.put(envelope);
-    });
+    await this.repository.commitEnvelope(
+      previous,
+      envelope,
+      () => this.#key === key,
+    );
     this.#envelope = envelope;
     if (this.#key === key) this.#memory = next;
     return envelope.revision;
@@ -613,7 +647,7 @@ export class MemorySession {
 
   async assertCurrent(expectedRevision = this.#envelope.revision) {
     const previous = this.#envelope;
-    const current = await this.database.vaults.get(previous.ownerId);
+    const current = await this.repository.readEnvelope(previous.ownerId);
     if (
       !this.#key ||
       previous.revision !== expectedRevision ||
@@ -629,10 +663,12 @@ export class MemorySession {
   }
 
   async deleteVault() {
-    await this.database.transaction("rw", this.database.vaults, async () => {
-      await this.assertCurrent();
-      await this.database.vaults.delete(this.#envelope.ownerId);
-    });
+    const key = this.#key;
+    await this.repository.commitEnvelope(
+      this.#envelope,
+      undefined,
+      () => Boolean(key) && this.#key === key,
+    );
     this.lock();
   }
 }
@@ -660,6 +696,28 @@ export function eligibleFacts(
   now = new Date(),
 ): Fact[] {
   const instant = now.toISOString();
+  const spans = new Map(memory.spans.map((span) => [span.id, span]));
+  const documents = new Map(
+    memory.documents.map((source) => [source.id, source]),
+  );
+  const validSpans = new Set<string>();
+  for (const span of spans.values()) {
+    const source = documents.get(span.sourceId);
+    if (
+      (source?.kind === "resume" || source?.kind === "notes") &&
+      source.ownerId === memory.ownerId &&
+      span.ownerId === memory.ownerId &&
+      !source.deletedAt &&
+      !span.deletedAt &&
+      source.revision === span.sourceRevision &&
+      span.start >= 0 &&
+      span.end > span.start &&
+      span.end <= source.text.length &&
+      source.text.slice(span.start, span.end) === span.quote
+    ) {
+      validSpans.add(span.id);
+    }
+  }
   return memory.facts.filter(
     (fact) =>
       fact.ownerId === memory.ownerId &&
@@ -667,6 +725,7 @@ export function eligibleFacts(
       !fact.deletedAt &&
       fact.sensitivity === "ordinary" &&
       (!fact.validUntil || fact.validUntil > instant) &&
-      permits(fact.scope, context),
+      permits(fact.scope, context) &&
+      fact.sourceSpanIds.every((id) => validSpans.has(id)),
   );
 }

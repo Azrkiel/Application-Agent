@@ -11,6 +11,7 @@ import {
   type MemorySession,
 } from "@application-agent/memory";
 import {
+  fitsField,
   key,
   manual,
   resolve,
@@ -121,6 +122,25 @@ function printable(fact: Fact) {
     : String(fact.value.value);
 }
 
+function FactEvidence({ fact, memory }: { fact: Fact; memory: Memory }) {
+  return memory.spans
+    .filter((span) => fact.sourceSpanIds.includes(span.id))
+    .map((span) => (
+      <blockquote key={span.id}>
+        {span.quote}
+        <small>
+          {memory.documents.find(({ id }) => id === span.sourceId)?.title}
+          {" · Source revision "}
+          {span.sourceRevision}
+          {span.page && ` · Page ${span.page}`}
+          {span.paragraph && ` · Paragraph ${span.paragraph}`}
+          {" · Offsets "}
+          {span.start}–{span.end}
+        </small>
+      </blockquote>
+    ));
+}
+
 function FactEditor({
   fact,
   memory,
@@ -132,35 +152,53 @@ function FactEditor({
   onEdit: (fact: Fact, form: HTMLFormElement) => void;
   onDelete: (fact: Fact) => void;
 }) {
-  const evidence = memory.spans.filter((span) =>
-    fact.sourceSpanIds.includes(span.id),
-  );
+  const history: Fact[] = [];
+  const visited = new Set([fact.id]);
+  let previousId = fact.supersedesId;
+  while (previousId && !visited.has(previousId)) {
+    const previous = memory.facts.find(
+      ({ id, state }) => id === previousId && state === "superseded",
+    );
+    if (!previous || previous.deletedAt) break;
+    history.push(previous);
+    visited.add(previous.id);
+    previousId = previous.supersedesId;
+  }
   return (
     <article>
       <strong>{fact.canonicalKey}</strong>
       <p>{printable(fact)}</p>
       <small>
-        {fact.state} · {scopeLabel[fact.scope.kind]}
+        {fact.state} ·{" "}
+        {fact.scope.kind === "question" &&
+        !fact.scope.id.startsWith("application:")
+          ? "This interview question only"
+          : scopeLabel[fact.scope.kind]}
+        {" · Recorded "}
+        {(fact.observedAt ?? fact.createdAt).slice(0, 10)} UTC
         {fact.validUntil && ` · Expires ${fact.validUntil.slice(0, 10)} UTC`}
       </small>
       <small>
         {fact.sensitivity} ·{" "}
         {fact.sharingConsent ? "Sharing allowed with review" : "Local use"}
       </small>
-      {evidence.map((span) => (
-        <blockquote key={span.id}>
-          {span.quote}
-          <small>
-            {
-              memory.documents.find((document) => document.id === span.sourceId)
-                ?.title
-            }{" "}
-            · offsets {span.start}–{span.end}
-          </small>
-        </blockquote>
-      ))}
+      <FactEvidence fact={fact} memory={memory} />
+      {fact.state === "confirmed" && !fact.sourceSpanIds.length && (
+        <small>Confirmed by the applicant</small>
+      )}
+      {history.length > 0 && (
+        <details>
+          <summary>Previous values and sources</summary>
+          {history.map((previous) => (
+            <section key={previous.id}>
+              <p>{printable(previous)}</p>
+              <small>Superseded · {previous.updatedAt.slice(0, 10)} UTC</small>
+              <FactEvidence fact={previous} memory={memory} />
+            </section>
+          ))}
+        </details>
+      )}
       {fact.state === "confirmed" &&
-        fact.value.kind === "text" &&
         fact.sensitivity === "ordinary" &&
         !manual(fact.canonicalKey) && (
           <form
@@ -172,11 +210,26 @@ function FactEditor({
           >
             <label>
               Correct answer
-              <textarea
-                name="answer"
-                defaultValue={fact.value.value}
-                required
-              />
+              {fact.value.kind === "boolean" ? (
+                <select name="answer" defaultValue={printable(fact)}>
+                  <option value="true">Yes</option>
+                  <option value="false">No</option>
+                </select>
+              ) : fact.value.kind === "text" ? (
+                <textarea
+                  name="answer"
+                  defaultValue={printable(fact)}
+                  required
+                />
+              ) : (
+                <input
+                  name="answer"
+                  type={fact.value.kind === "number" ? "number" : "text"}
+                  step={fact.value.kind === "number" ? "any" : undefined}
+                  defaultValue={printable(fact)}
+                  required
+                />
+              )}
             </label>
             <ExpiryControl date={fact.validUntil} />
             <SharingControl initial={fact.sharingConsent} />
@@ -185,6 +238,98 @@ function FactEditor({
         )}
       <button onClick={() => onDelete(fact)}>Delete fact</button>
     </article>
+  );
+}
+
+function ClarificationForm({
+  field,
+  page,
+  onConfirm,
+  onDismiss,
+}: {
+  field: Field;
+  page: PageScan | null;
+  onConfirm: (values: FormData) => void;
+  onDismiss: (decision: "skipped" | "declined") => void;
+}) {
+  const [preview, setPreview] = useState<FormData>();
+  const [error, setError] = useState("");
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (preview) {
+          onConfirm(preview);
+          return;
+        }
+        const values = new FormData(event.currentTarget);
+        const answer = String(values.get("answer") ?? "").trim();
+        const candidate = resolve(
+          field,
+          [
+            {
+              id: field.id,
+              question: field.label,
+              answer,
+              scope: "global",
+              confirmed: true,
+            },
+          ],
+          "",
+        );
+        if (candidate.status !== "verified") {
+          setError(candidate.reason);
+          return;
+        }
+        setError("");
+        setPreview(values);
+      }}
+    >
+      <p>What is your answer to “{field.label}”?</p>
+      <div hidden={Boolean(preview)}>
+        <label>
+          Confirmed answer
+          <textarea name="answer" required />
+        </label>
+        <ScopeControl page={page} initial="application" />
+        <ExpiryControl />
+        <SharingControl />
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {preview && (
+        <section aria-label="Fact to confirm">
+          <p>{field.label}</p>
+          <blockquote>{String(preview.get("answer")).trim()}</blockquote>
+          <p>
+            {
+              scopeLabel[
+                String(preview.get("scope")) as keyof typeof scopeLabel
+              ]
+            }
+          </p>
+          <p>
+            {preview.get("expiry")
+              ? `Expires ${preview.get("expiry")} UTC`
+              : "No expiry"}
+          </p>
+          <p>
+            {preview.has("sharingConsent")
+              ? "Sharing allowed with review"
+              : "Local use"}
+          </p>
+          <button type="button" onClick={() => setPreview(undefined)}>
+            Edit answer
+          </button>
+        </section>
+      )}
+      <button>{preview ? "Confirm and remember" : "Review answer"}</button>
+      <button type="button" onClick={() => onDismiss("skipped")}>
+        Skip question
+      </button>
+      <button type="button" onClick={() => onDismiss("declined")}>
+        Decline to answer
+      </button>
+    </form>
   );
 }
 
@@ -197,11 +342,17 @@ function UnlockedPanel({
 }) {
   const [memory, setMemory] = useState(() => session.snapshot());
   const [page, setPage] = useState<PageScan | null>(null);
+  const [rejected, setRejected] = useState<Map<string, string>>(new Map());
   const [approved, setApproved] = useState<Map<string, string>>(new Map());
   const [drafts, setDrafts] = useState<
     Map<string, { scanId: string; revision: number; proposal: Proposal }>
   >(new Map());
-  const [skipped, setSkipped] = useState<Set<string>>(new Set());
+  const [dismissed, setDismissed] = useState<
+    Map<string, "skipped" | "declined">
+  >(new Map());
+  function dismiss(fieldId: string, decision: "skipped" | "declined") {
+    setDismissed((current) => new Map(current).set(fieldId, decision));
+  }
   const [status, setStatus] = useState("Open an application and click Scan.");
   const [busy, setBusy] = useState(false);
   const [legacy, setLegacy] = useState(false);
@@ -223,9 +374,10 @@ function UnlockedPanel({
 
   useEffect(() => {
     function clearReview() {
+      setRejected(new Map());
       setApproved(new Map());
       setDrafts(new Map());
-      setSkipped(new Set());
+      setDismissed(new Map());
     }
     function invalidate() {
       changePage(null);
@@ -301,22 +453,35 @@ function UnlockedPanel({
     const draft = drafts.get(field.id);
     const validDraft =
       deterministic.status === "unknown" &&
+      !deterministic.blockedByConflict &&
       draft &&
       draft.scanId === page?.scanId &&
-      draft.revision === memory.revision;
+      draft.revision === memory.revision &&
+      fitsField(field, draft.proposal.value);
     return { field, proposal: validDraft ? draft.proposal : deterministic };
   });
-  const approvalKey = ({ proposal, experience }: ReviewedAnswer) =>
+  const approvalKey = ({ field, proposal, experience }: FieldReview) =>
     JSON.stringify([
+      memory.ownerId,
       memory.revision,
+      page?.tabId,
+      page?.documentId,
+      page?.scope,
+      applicationSessionKey(page),
+      field,
       proposal.status,
       proposal.value,
       proposal.evidence,
       experience?.kind === "resolved" ? experience.evidenceKey : null,
     ]);
-  const isApproved = (review: ReviewedAnswer) =>
+  const isApproved = (review: FieldReview) =>
     approved.get(review.proposal.id) === approvalKey(review);
-  function reviewAnswer(review: ReviewedAnswer, checked: boolean) {
+  function reviewAnswer(review: FieldReview, checked: boolean) {
+    setRejected((current) => {
+      const next = new Map(current);
+      next.delete(review.field.id);
+      return next;
+    });
     setApproved((current) => {
       const next = new Map(current);
       if (checked) next.set(review.proposal.id, approvalKey(review));
@@ -327,30 +492,40 @@ function UnlockedPanel({
 
   function reviewHasCurrentEvidence(review: FieldReview) {
     const { field, proposal, experience } = review;
+    if (!fitsField(field, proposal.value)) return false;
     if (experience) {
       const current = resolveExperienceProposal(field, memory, page);
       return (
         current.kind === "resolved" &&
         approvalKey({
+          field,
           proposal: current.proposal,
           experience: current,
         }) === approvalKey(review)
       );
     }
-    const eligible = new Set(
-      matchingFacts(memory, page, field.label).map(({ id }) => id),
+    const facts = matchingFacts(memory, page, field.label);
+    const current = resolve(field, facts, "");
+    if (proposal.status === "verified")
+      return approvalKey({ field, proposal: current }) === approvalKey(review);
+    const eligible = new Set(facts.map(({ id }) => id));
+    return (
+      current.status === "unknown" &&
+      !current.blockedByConflict &&
+      proposal.evidence.length > 0 &&
+      proposal.evidence.every((id) => eligible.has(id))
     );
-    return proposal.evidence.every((id) => eligible.has(id));
   }
 
   const unanswered = proposals.filter(
     ({ field, proposal }) =>
-      proposal.status === "unknown" && !skipped.has(field.id),
+      proposal.status === "unknown" && !dismissed.has(field.id),
   );
   const clarification =
     unanswered.find(({ field }) => field.required) ?? unanswered[0];
 
   function invalidateReview() {
+    setRejected(new Map());
     setDrafts(new Map());
     setApproved(new Map());
   }
@@ -384,7 +559,7 @@ function UnlockedPanel({
       if (!automatic) throw error;
       if (pageRef.current === previous) {
         changePage(null);
-        setSkipped(new Set());
+        setDismissed(new Map());
         setStatus("Application changed. Scan the current page.");
       }
       invalidateReview();
@@ -401,8 +576,8 @@ function UnlockedPanel({
       setApproved(
         (current) => new Map([...current].filter(([id]) => ids.has(id))),
       );
-      setSkipped(
-        (current) => new Set([...current].filter((id) => ids.has(id))),
+      setDismissed(
+        (current) => new Map([...current].filter(([id]) => ids.has(id))),
       );
       setDrafts(
         (current) =>
@@ -417,7 +592,7 @@ function UnlockedPanel({
       );
     } else {
       invalidateReview();
-      setSkipped(new Set());
+      setDismissed(new Map());
     }
     changePage(scanned);
     if (!automatic || !sameSession)
@@ -430,16 +605,20 @@ function UnlockedPanel({
     invalidateReview();
   }
 
-  function confirmAnswer(event: FormEvent<HTMLFormElement>, field?: Field) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const values = new FormData(form);
+  function confirmAnswer(
+    values: FormData,
+    field?: Field,
+    form?: HTMLFormElement,
+  ) {
     void run(async () => {
       const question = field?.label ?? String(values.get("question"));
       const answer = String(values.get("answer"));
       const scope = selectScope(String(values.get("scope")), page, question);
-      if (page && (field || !["global", "never"].includes(scope.kind)))
+      if (page && (field || !["global", "never"].includes(scope.kind))) {
         await assertCurrentPage(page);
+        if (pageRef.current !== page)
+          throw Error("Review the current application first.");
+      }
       const expiry = dateFrom(values);
       const next = factRecord(
         memory,
@@ -467,8 +646,7 @@ function UnlockedPanel({
         );
         draft.facts.push(next);
       });
-      form.reset();
-      if (field) toggle(setSkipped, field.id, true);
+      form?.reset();
       setStatus("Confirmed fact saved.");
     });
   }
@@ -476,20 +654,41 @@ function UnlockedPanel({
   function editFact(fact: Fact, form: HTMLFormElement) {
     const values = new FormData(form);
     void run(async () => {
-      const next = factRecord(
-        memory,
-        fact.canonicalKey,
-        String(values.get("answer")),
-        fact.scope,
-        values.has("sharingConsent"),
-        dateFrom(values),
-      );
-      next.supersedesId = fact.id;
+      const answer = String(values.get("answer") ?? "").trim();
+      if (
+        !answer ||
+        manual(fact.canonicalKey) ||
+        (fact.value.kind === "text" && manual(answer))
+      )
+        throw Error("Enter an answer without protected information.");
+      const editedValue = correctedValue(fact.value, answer);
+      const sameValue = answer === printable(fact);
+      const validUntil =
+        values.get("expiry") === fact.validUntil?.slice(0, 10)
+          ? fact.validUntil
+          : dateFrom(values);
+
       await update((draft) => {
-        draft.facts = draft.facts.map((item) =>
-          item.id === fact.id ? supersede(item) : item,
-        );
-        draft.facts.push(next);
+        const index = reviewedFactIndex(draft, fact);
+        const previous = draft.facts[index];
+        const historical = supersede(previous);
+        draft.facts[index] = historical;
+        draft.facts.push({
+          ...previous,
+          id: crypto.randomUUID(),
+          state: "confirmed",
+          value: editedValue,
+          confirmationId: crypto.randomUUID(),
+          sourceSpanIds: sameValue ? previous.sourceSpanIds : [],
+          sharingConsent:
+            previous.scope.kind !== "never" && values.has("sharingConsent"),
+          validUntil,
+          observedAt: sameValue ? previous.observedAt : undefined,
+          supersedesId: previous.id,
+          revision: 1,
+          createdAt: historical.updatedAt,
+          updatedAt: historical.updatedAt,
+        });
       });
       setStatus("Corrected fact saved.");
     });
@@ -499,7 +698,7 @@ function UnlockedPanel({
     void run(async () => {
       if (!confirm("Delete this fact from local memory?")) return;
       await update((draft) => {
-        draft.facts = draft.facts.filter((item) => item.id !== fact.id);
+        draft.facts.splice(reviewedFactIndex(draft, fact), 1);
       });
       setStatus("Fact deleted.");
     });
@@ -616,6 +815,18 @@ function UnlockedPanel({
           >
             Fill approved
           </button>
+          <p>
+            {
+              proposals.filter(({ proposal }) => proposal.status === "unknown")
+                .length
+            }{" "}
+            unknown ·{" "}
+            {
+              proposals.filter(({ proposal }) => proposal.status === "manual")
+                .length
+            }{" "}
+            manual
+          </p>
           <section id="fields">
             {proposals.map(({ field, proposal, experience }) => (
               <article key={field.id}>
@@ -625,6 +836,9 @@ function UnlockedPanel({
                 </strong>
                 <small>
                   {proposal.status} — {proposal.reason}
+                  {dismissed.get(field.id) &&
+                    proposal.status === "unknown" &&
+                    ` · Question ${dismissed.get(field.id)}`}
                 </small>
                 {field.type === "file" && (
                   <p>Choose your file directly in the application.</p>
@@ -644,42 +858,80 @@ function UnlockedPanel({
                   proposal.status === "draft") && (
                   <>
                     <p>{proposal.value}</p>
-                    <small>
-                      Evidence:{" "}
-                      {proposal.evidence
-                        .map((id) =>
-                          memory.facts.find((fact) => fact.id === id),
-                        )
-                        .map(
-                          (fact) =>
-                            fact && fact.canonicalKey + " — " + printable(fact),
-                        )
-                        .join(", ")}
-                    </small>
-                    {experience?.kind === "resolved" &&
-                      experience.sources.map((source) => (
-                        <blockquote key={source.id}>
-                          {source.quote} <cite>{source.title}</cite>
-                        </blockquote>
-                      ))}
+                    {proposal.evidence.map((id) => {
+                      const fact = memory.facts.find((item) => item.id === id);
+                      if (!fact) return null;
+                      return (
+                        <section key={id} aria-label="Answer evidence">
+                          <small>
+                            {fact.canonicalKey} — {printable(fact)}
+                          </small>
+                          {fact.sourceSpanIds.length ? (
+                            <FactEvidence fact={fact} memory={memory} />
+                          ) : (
+                            <small>Confirmed by the applicant</small>
+                          )}
+                        </section>
+                      );
+                    })}
                     <label>
                       <input
                         type="checkbox"
                         aria-describedby={`review-label-${field.id}`}
-                        checked={isApproved({ proposal, experience })}
+                        checked={isApproved({ field, proposal, experience })}
                         onChange={(event) =>
                           reviewAnswer(
-                            { proposal, experience },
+                            { field, proposal, experience },
                             event.target.checked,
                           )
                         }
                       />{" "}
                       Approve this exact answer
                     </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const review = { field, proposal, experience };
+                        reviewAnswer(review, false);
+                        setRejected((current) =>
+                          new Map(current).set(field.id, approvalKey(review)),
+                        );
+                      }}
+                    >
+                      Reject answer
+                    </button>
+                    {rejected.get(field.id) ===
+                      approvalKey({ field, proposal, experience }) && (
+                      <small>Answer rejected</small>
+                    )}
                   </>
                 )}
                 {clarification?.field.id === field.id &&
-                  (experience ? (
+                  (proposal.blockedByConflict ? (
+                    <>
+                      <p>
+                        Which stored answer is correct for this application?
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => openDetails("applicant-memory")}
+                      >
+                        Review conflicting facts
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => dismiss(field.id, "skipped")}
+                      >
+                        Skip question
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => dismiss(field.id, "declined")}
+                      >
+                        Decline to answer
+                      </button>
+                    </>
+                  ) : experience ? (
                     <>
                       <p>
                         Which confirmed employment role does this field ask for?
@@ -692,34 +944,24 @@ function UnlockedPanel({
                       </button>
                       <button
                         type="button"
-                        onClick={() => toggle(setSkipped, field.id, true)}
+                        onClick={() => dismiss(field.id, "skipped")}
                       >
                         Skip question
                       </button>
                     </>
                   ) : (
-                    <form onSubmit={(event) => confirmAnswer(event, field)}>
-                      <p>What is your answer to “{field.label}”?</p>
-                      <label>
-                        Confirmed answer
-                        <textarea name="answer" required />
-                      </label>
-                      <ScopeControl page={page} initial="application" />
-                      <ExpiryControl />
-                      <SharingControl />
-                      <button>Confirm and remember</button>
-                      <button
-                        type="button"
-                        onClick={() => toggle(setSkipped, field.id, true)}
-                      >
-                        Skip question
-                      </button>
-                    </form>
+                    <ClarificationForm
+                      key={applicationSessionKey(page) + ":" + memory.revision}
+                      field={field}
+                      page={page}
+                      onConfirm={(values) => confirmAnswer(values, field)}
+                      onDismiss={(decision) => dismiss(field.id, decision)}
+                    />
                   ))}
               </article>
             ))}
           </section>
-          <details>
+          <details id="applicant-memory">
             <summary>Applicant memory</summary>
             <p>Store confirmed facts only. Memory and backups are encrypted.</p>
             <section id="facts">
@@ -751,7 +993,16 @@ function UnlockedPanel({
                   </section>
                 ))}
             </section>
-            <form onSubmit={confirmAnswer}>
+            <form
+              onSubmit={(event: FormEvent<HTMLFormElement>) => {
+                event.preventDefault();
+                confirmAnswer(
+                  new FormData(event.currentTarget),
+                  undefined,
+                  event.currentTarget,
+                );
+              }}
+            >
               <label>
                 Question
                 <input id="question" name="question" required />
@@ -820,6 +1071,13 @@ function UnlockedPanel({
             memory={memory}
             update={update}
             page={page}
+            conflictingFieldIds={
+              new Set(
+                proposals
+                  .filter(({ proposal }) => proposal.blockedByConflict)
+                  .map(({ field }) => field.id),
+              )
+            }
             assertCurrent={async () => {
               await session.assertCurrent(memory.revision);
               if (!page || pageRef.current !== page)
@@ -842,7 +1100,12 @@ function UnlockedPanel({
               });
             }}
             onDraft={(proposal) => {
-              if (!page || pageRef.current !== page) return;
+              const field = page?.fields.find(({ id }) => id === proposal.id);
+              if (!page || pageRef.current !== page || !field) return;
+              if (!fitsField(field, proposal.value)) {
+                setStatus("The draft does not meet the field constraints.");
+                return;
+              }
               setDrafts((current) =>
                 new Map(current).set(proposal.id, {
                   proposal,
@@ -850,7 +1113,7 @@ function UnlockedPanel({
                   revision: memory.revision,
                 }),
               );
-              reviewAnswer({ proposal }, false);
+              reviewAnswer({ field, proposal }, false);
             }}
           />
           <WrittenArtifacts memory={memory} />
@@ -875,6 +1138,34 @@ function dateFrom(values: FormData) {
     : undefined;
 }
 
+function correctedValue(value: Fact["value"], answer: string): Fact["value"] {
+  switch (value.kind) {
+    case "text":
+      return { kind: "text", value: answer };
+    case "number":
+      return { kind: "number", value: Number(answer) };
+    case "boolean":
+      return { kind: "boolean", value: answer === "true" };
+    case "date":
+      return { kind: "date", value: { ...value.value, date: answer } };
+  }
+}
+
+function reviewedFactIndex(draft: Memory, reviewed: Fact) {
+  const index = draft.facts.findIndex(({ id }) => id === reviewed.id);
+  const current = draft.facts[index];
+  if (
+    !current ||
+    current.ownerId !== reviewed.ownerId ||
+    current.revision !== reviewed.revision ||
+    current.deletedAt ||
+    current.state === "superseded"
+  ) {
+    throw Error("This fact changed. Review the saved fact before editing.");
+  }
+  return index;
+}
+
 function supersede(fact: Fact): Fact {
   return {
     ...fact,
@@ -882,19 +1173,6 @@ function supersede(fact: Fact): Fact {
     revision: fact.revision + 1,
     updatedAt: new Date().toISOString(),
   };
-}
-
-function toggle(
-  update: (callback: (current: Set<string>) => Set<string>) => void,
-  id: string,
-  checked: boolean,
-) {
-  update((current) => {
-    const next = new Set(current);
-    if (checked) next.add(id);
-    else next.delete(id);
-    return next;
-  });
 }
 
 const root = document.getElementById("root");

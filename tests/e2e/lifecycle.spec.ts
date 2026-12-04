@@ -6,12 +6,7 @@ import { join, resolve } from "node:path";
 const passphrase = "synthetic applicant passphrase";
 const fixture = "http://127.0.0.1:8765/demo-application.html";
 
-test("imports evidence, fills approved answers, exports a résumé, and reuses only global memory after restart", async () => {
-  test.skip(
-    process.env.AA_TEST_PROTOTYPE === "1",
-    "The historical prototype has no encrypted lifecycle.",
-  );
-  test.setTimeout(65000);
+async function createLifecycleBrowser() {
   const root = await mkdtemp(join(tmpdir(), "application-agent-lifecycle-"));
   const extension = join(root, "extension");
   const profile = join(root, "browser");
@@ -45,6 +40,12 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       label.textContent = "Employment job title";
       label.append(document.createElement("input"));
       form?.append(label);
+      const prefilled = document.createElement("label");
+      prefilled.textContent = "Current city";
+      const city = document.createElement("input");
+      city.value = "Manually entered city";
+      prefilled.append(city);
+      form?.append(prefilled);
       const organization = document.createElement("label");
       organization.textContent = "Employment organization";
       const options = document.createElement("select");
@@ -79,6 +80,24 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     return { panel, page };
   }
 
+  return {
+    open,
+    close: async () => browser?.close(),
+    dispose: async () => {
+      await browser?.close();
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("imports evidence, fills approved answers, exports a résumé, and reuses only global memory after restart", async () => {
+  test.skip(
+    process.env.AA_TEST_PROTOTYPE === "1",
+    "The historical prototype has no encrypted lifecycle.",
+  );
+  test.setTimeout(65000);
+  const { open, close, dispose } = await createLifecycleBrowser();
+
   try {
     const { page, panel } = await open("first");
     await panel.getByLabel("Passphrase", { exact: true }).fill(passphrase);
@@ -95,6 +114,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await panel
       .getByLabel("Document", { exact: true })
       .setInputFiles("tests/fixtures/synthetic-jordan.pdf");
+    await panel.getByLabel(/Allow excerpts from this document/).check();
     await panel.getByRole("button", { name: "Import document" }).click();
     await expect(
       panel.getByRole("blockquote").filter({ hasText: "Jordan Example" }),
@@ -129,7 +149,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .getByLabel("Document", { exact: true })
       .setInputFiles("tests/fixtures/synthetic-essay.txt");
     await panel.getByLabel("I wrote this essay.").check();
-    await panel.getByLabel(/Allow excerpts from this essay/).check();
+    await panel.getByLabel(/Allow excerpts from this document/).check();
     await panel.getByRole("button", { name: "Import document" }).click();
     await expect(panel.getByLabel("Extracted source text")).toHaveValue(
       /The bracket still scraped/,
@@ -214,9 +234,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
         )
         .not.toBe(previous);
     }
-    await expect(
-      panel.getByText("There are no unanswered interview questions."),
-    ).toBeVisible();
+    await expect(panel.getByText("No questions are pending.")).toBeVisible();
 
     await page.evaluate(() => {
       const label = document.createElement("label");
@@ -280,20 +298,57 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await panel.getByRole("button", { name: "Link confirmed fact" }).click();
     await expect(approveRole).toBeVisible();
     await expect(approveRole).not.toBeChecked();
+    await expect(
+      fields
+        .getByRole("region", { name: "Answer evidence" })
+        .filter({
+          hasText: "Jordan Example",
+        })
+        .getByRole("blockquote"),
+    ).toContainText("Jordan Example");
 
     const email = fields
       .locator("article")
       .filter({ hasText: "Email address" });
+    await expect(fields.locator('textarea[name="answer"]:visible')).toHaveCount(
+      1,
+    );
+    await expect(email.locator("textarea[name=answer]")).toBeVisible();
     await email.locator("textarea[name=answer]").fill("jordan@example.test");
     await email.getByRole("combobox").selectOption("global");
-    await email.getByRole("button", { name: /Confirm and/ }).click();
+    await email.getByRole("button", { name: "Review answer" }).click();
+    const emailPreview = email.getByRole("region", { name: "Fact to confirm" });
+    await expect(emailPreview).toContainText("jordan@example.test");
+    await expect(emailPreview).toContainText("All applications");
+    await expect(page.getByLabel("Email address")).toBeEmpty();
+    await email.getByRole("button", { name: "Confirm and remember" }).click();
     await expect(email).toContainText("jordan@example.test");
 
     const phone = fields.locator("article").filter({ hasText: "Phone number" });
     await phone.locator("textarea[name=answer]").fill("555-0101");
     await phone.getByRole("combobox").selectOption("application");
-    await phone.getByRole("button", { name: /Confirm and/ }).click();
+    await phone.getByRole("button", { name: "Review answer" }).click();
+    await expect(
+      phone.getByRole("region", { name: "Fact to confirm" }),
+    ).toContainText("This application only");
+    await phone.getByRole("button", { name: "Confirm and remember" }).click();
     await expect(phone).toContainText("555-0101");
+
+    const university = fields
+      .locator("article")
+      .filter({ hasText: "University" });
+    await university
+      .locator("textarea[name=answer]")
+      .fill("Discarded University");
+    await university.getByRole("button", { name: "Review answer" }).click();
+    await university.getByRole("button", { name: "Decline to answer" }).click();
+    await expect(university).toContainText("Question declined");
+    const github = fields.locator("article").filter({ hasText: "GitHub URL" });
+    await github.getByRole("button", { name: "Skip question" }).click();
+    await expect(github).toContainText("Question skipped");
+    await expect(panel.locator("#facts")).not.toContainText(
+      "Discarded University",
+    );
 
     await panel.getByText("Draft a written response", { exact: true }).click();
     await panel
@@ -370,6 +425,21 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       panel.getByRole("heading", { name: "Draft for review" }),
     ).toBeVisible();
 
+    const cad = fields
+      .locator("article")
+      .filter({ hasText: "Experience with CAD" });
+    const approveCad = cad.getByRole("checkbox", {
+      name: "Approve this exact answer",
+    });
+    const reviewDraft = panel.getByRole("button", {
+      name: "Review this answer for fill",
+    });
+    await reviewDraft.click();
+    await approveCad.check();
+    await expect(
+      page.getByLabel("Experience with CAD (150 words or fewer)"),
+    ).toBeEmpty();
+
     await panel
       .getByText("Revise with confirmed excerpts", { exact: true })
       .click();
@@ -392,6 +462,8 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .getByRole("checkbox", { name: "I designed a CAD bracket." })
       .uncheck();
     await expect(validateRevision).toBeDisabled();
+    await expect(approveCad).toHaveCount(0);
+    await expect(panel.locator("#fill")).toBeDisabled();
     await expect(
       panel.getByRole("heading", { name: "Draft for review" }),
     ).toHaveCount(0);
@@ -400,18 +472,18 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .check();
     await validateRevision.click();
 
-    await panel
-      .getByRole("button", { name: "Review this answer for fill" })
-      .click();
-    const cad = fields
-      .locator("article")
-      .filter({ hasText: "Experience with CAD" });
-    await cad
-      .getByRole("checkbox", { name: /Approve this exact answer/ })
-      .check();
-    await email
-      .getByRole("checkbox", { name: /Approve this exact answer/ })
-      .check();
+    await reviewDraft.click();
+    await expect(approveCad).not.toBeChecked();
+    await approveCad.check();
+    const approveEmail = email.getByRole("checkbox", {
+      name: /Approve this exact answer/,
+    });
+    await approveEmail.check();
+    await email.getByRole("button", { name: "Reject answer" }).click();
+    await expect(approveEmail).not.toBeChecked();
+    await expect(email).toContainText("Answer rejected");
+    await expect(page.getByLabel("Email address")).toBeEmpty();
+    await approveEmail.check();
     await approveRole.check();
     await panel.locator("#fill").click();
     await expect(page.getByLabel("Email address")).toHaveValue(
@@ -429,6 +501,11 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await panel.locator("#fill").click();
     await expect(organizationControl).toHaveValue("north-workshop");
     await expect(page.getByLabel("Full name")).toBeEmpty();
+    await expect(page.getByLabel("Phone number")).toBeEmpty();
+    await expect(page.getByLabel("University")).toBeEmpty();
+    await expect(page.getByLabel("Current city")).toHaveValue(
+      "Manually entered city",
+    );
     await expect(page.getByLabel("Work authorization")).toHaveValue("");
     await expect(page.locator("body")).not.toHaveAttribute(
       "data-submitted",
@@ -556,7 +633,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       "yes",
     );
 
-    await browser?.close();
+    await close();
     const second = await open("second");
     await second.panel
       .getByLabel("Passphrase", { exact: true })
@@ -686,7 +763,202 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       2,
     );
   } finally {
-    await browser?.close();
-    await rm(root, { recursive: true, force: true });
+    await dispose();
+  }
+});
+
+test("resumes onboarding and corrects the same applicant record after restart", async () => {
+  test.skip(
+    process.env.AA_TEST_PROTOTYPE === "1",
+    "The historical prototype has no encrypted onboarding.",
+  );
+  const { open, close, dispose } = await createLifecycleBrowser();
+
+  try {
+    const { panel } = await open("onboarding");
+    await panel.getByLabel("Passphrase", { exact: true }).fill(passphrase);
+    await panel
+      .getByLabel("Confirm passphrase", { exact: true })
+      .fill(passphrase);
+    await panel
+      .getByRole("button", { name: "Create encrypted memory" })
+      .click();
+
+    await panel
+      .getByText("Import résumé and writing samples", { exact: true })
+      .click();
+    await panel.getByLabel("Document", { exact: true }).setInputFiles({
+      name: "synthetic-contact.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("Jordan Example"),
+    });
+    await panel.getByRole("button", { name: "Import document" }).click();
+    await panel.getByLabel("What question does it answer?").fill("Full name");
+    await panel
+      .getByRole("button", { name: "Confirm for all applications" })
+      .click();
+
+    const interviewSummary = "Applicant interview and story bank";
+    const interview = (p: typeof panel) =>
+      p.locator("details").filter({
+        has: p.locator("summary").getByText(interviewSummary, { exact: true }),
+      });
+    await panel.getByText(interviewSummary, { exact: true }).click();
+    const first = interview(panel);
+    await first
+      .getByLabel("What email address do you use for applications?")
+      .fill("onboarding@example.test");
+    await first
+      .getByRole("button", { name: "Confirm and save answer" })
+      .click();
+    await expect(
+      first.getByLabel(/What education or qualification/),
+    ).toBeVisible();
+    await first.getByRole("button", { name: "Skip", exact: true }).click();
+    await expect(first.getByLabel(/What job title/)).toBeVisible();
+    await first.getByRole("button", { name: "Decline", exact: true }).click();
+    await first
+      .getByLabel(/What did you personally do on a project/)
+      .fill("Unconfirmed synthetic draft");
+    await first.getByRole("button", { name: "Pause interview" }).click();
+    await expect(
+      first.getByLabel(/What did you personally do on a project/),
+    ).toHaveCount(0);
+    await first.getByRole("button", { name: "Resume interview" }).click();
+    await expect(
+      first.getByLabel(/What did you personally do on a project/),
+    ).toBeEmpty();
+    await first.getByRole("button", { name: "Pause interview" }).click();
+
+    await close();
+    const second = await open("review");
+    const review = second.panel;
+    await review.getByLabel("Passphrase", { exact: true }).fill(passphrase);
+    await review.getByRole("button", { name: "Unlock memory" }).click();
+    await review.getByText(interviewSummary, { exact: true }).click();
+    const resumed = interview(review);
+    await resumed.getByText("Onboarding progress", { exact: true }).click();
+    await expect(
+      resumed.getByText("Contact name · Confirmed", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      resumed.getByText("Contact email · Confirmed", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      resumed.getByText("Education · Skipped", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      resumed.getByText("Employment · Declined", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      resumed.getByText("Projects · Needs an answer", { exact: true }),
+    ).toBeVisible();
+    await expect(resumed.locator('textarea[name="answer"]')).toHaveCount(1);
+    await expect(
+      resumed.getByLabel(/What did you personally do on a project/),
+    ).toBeEmpty();
+
+    await review.getByRole("button", { name: "Scan page" }).click();
+    const name = review
+      .locator("#fields article")
+      .filter({ hasText: "Full name" });
+    const email = review
+      .locator("#fields article")
+      .filter({ hasText: "Email address" });
+    const approveName = name.getByRole("checkbox", {
+      name: "Approve this exact answer",
+    });
+    await expect(name).toContainText("Jordan Example");
+    await expect(email).not.toContainText("onboarding@example.test");
+    await approveName.check();
+
+    await review.getByText("Applicant memory", { exact: true }).click();
+    const savedFact = (answer: string) =>
+      review
+        .locator("#facts article")
+        .filter({ has: review.getByText(answer, { exact: true }) });
+    const original = savedFact("Jordan Example");
+    const originalExcerpt = await original.locator("blockquote").innerText();
+
+    await review.locator("#question").fill("Full name");
+    await review.locator("#answer").fill("Conflict Example");
+    const remember = review
+      .locator("form")
+      .filter({ has: review.locator("#remember") });
+    await remember.getByLabel("Remember for").selectOption("application");
+    await remember
+      .getByRole("button", { name: "Confirm and save fact" })
+      .click();
+    await expect(name).toContainText("Stored answers conflict");
+    await expect(approveName).toHaveCount(0);
+    await expect(review.locator("#fill")).toBeDisabled();
+    await expect(second.page.getByLabel("Full name")).toBeEmpty();
+
+    const conflict = savedFact("Conflict Example");
+    await expect(conflict).toContainText("This application only");
+    review.once("dialog", (dialog) => void dialog.accept());
+    await conflict.getByRole("button", { name: "Delete fact" }).click();
+    await expect(conflict).toHaveCount(0);
+    await expect(approveName).not.toBeChecked();
+    await approveName.check();
+
+    await original.getByLabel("Correct answer").fill("Jordan Sample");
+    await original.getByRole("button", { name: "Confirm correction" }).click();
+    const corrected = savedFact("Jordan Sample");
+    await expect(corrected).toContainText("All applications");
+    await expect(corrected).toContainText("Confirmed by the applicant");
+    await expect(corrected.locator(":scope > blockquote")).toHaveCount(0);
+    await corrected.getByText("Previous values and sources").click();
+    await expect(corrected.locator("blockquote")).toHaveText(originalExcerpt, {
+      useInnerText: true,
+    });
+    await expect(name).toContainText("Jordan Sample");
+    await expect(approveName).not.toBeChecked();
+    await expect(review.locator("#fill")).toBeDisabled();
+
+    const interviewEmail = savedFact("onboarding@example.test");
+    await interviewEmail
+      .getByLabel("Correct answer")
+      .fill("corrected-onboarding@example.test");
+    await interviewEmail
+      .getByRole("button", { name: "Confirm correction" })
+      .click();
+    await expect(savedFact("corrected-onboarding@example.test")).toContainText(
+      "This interview question only",
+    );
+    await expect(
+      resumed.getByText("Contact email · Confirmed", { exact: true }),
+    ).toBeVisible();
+    await expect(email).not.toContainText("corrected-onboarding@example.test");
+
+    await approveName.check();
+    await review.getByRole("button", { name: "Fill approved" }).click();
+    await expect(second.page.getByLabel("Full name")).toHaveValue(
+      "Jordan Sample",
+    );
+    await expect(second.page.getByLabel("Email address")).toBeEmpty();
+    await second.page.reload();
+    await review.getByRole("button", { name: "Scan page" }).click();
+    await expect(approveName).not.toBeChecked();
+
+    review.once("dialog", (dialog) => void dialog.dismiss());
+    await corrected.getByRole("button", { name: "Delete fact" }).click();
+    await expect(corrected).toBeVisible();
+    review.once("dialog", (dialog) => void dialog.accept());
+    await corrected.getByRole("button", { name: "Delete fact" }).click();
+    await expect(corrected).toHaveCount(0);
+    await expect(
+      resumed.getByText("Contact name · Needs an answer", { exact: true }),
+    ).toBeVisible();
+    await expect(name).toContainText("I do not know the answer.");
+    await expect(name).not.toContainText("Jordan Example");
+    await expect(second.page.getByLabel("Full name")).toBeEmpty();
+    await expect(second.page.getByLabel("Email address")).toBeEmpty();
+    await expect(second.page.locator("body")).not.toHaveAttribute(
+      "data-submitted",
+      "yes",
+    );
+  } finally {
+    await dispose();
   }
 });

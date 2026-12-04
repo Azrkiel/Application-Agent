@@ -57,8 +57,16 @@ function chromeFixture(
     >();
   const removed = event<[number]>();
   const api = {
-    sidePanel: { setPanelBehavior: vi.fn(async () => {}) },
+    sidePanel: {
+      setPanelBehavior: vi.fn(async () => {}),
+      open: vi.fn(async () => {}),
+    },
+    runtime: {
+      onInstalled: event<[]>(),
+      onStartup: event<[]>(),
+    },
     action: {
+      onClicked: event<[Pick<chrome.tabs.Tab, "windowId">]>(),
       setBadgeText: vi.fn(
         async ({ tabId, text }: { tabId: number; text: string }) => {
           if (text) badges.set(tabId, text);
@@ -132,6 +140,21 @@ function chromeFixture(
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("AA-040 opens the side panel from the toolbar gesture in the clicked window", () => {
+  const { api } = chromeFixture();
+  api.runtime.onInstalled.emit();
+  api.runtime.onStartup.emit();
+  expect(api.sidePanel.setPanelBehavior.mock.calls).toEqual([
+    [{ openPanelOnActionClick: false }],
+    [{ openPanelOnActionClick: false }],
+    [{ openPanelOnActionClick: false }],
+  ]);
+  expect(api.sidePanel.open).not.toHaveBeenCalled();
+
+  api.action.onClicked.emit({ windowId: 42 });
+  expect(api.sidePanel.open).toHaveBeenCalledExactlyOnceWith({ windowId: 42 });
+});
 
 describe("AA-046 optional background application detection", () => {
   it("clears remembered badge IDs and detaches tab listeners at startup without grants", async () => {

@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   Fact,
   SourceDocument,
@@ -16,6 +16,7 @@ import {
   eligibleFacts,
   MemoryConflict,
   MemoryDatabase,
+  type Memory,
   type MemorySession,
 } from "./index";
 
@@ -40,6 +41,49 @@ function fact(ownerId: string, overrides: Partial<Fact> = {}): Fact {
     sharingConsent: false,
     ...overrides,
   } as Fact;
+}
+
+async function legacyEnvelope(memory: Memory) {
+  const encoder = new TextEncoder();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const encode = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+  const header = {
+    version: 1 as const,
+    ownerId: memory.ownerId,
+    revision: memory.revision,
+    salt: encode(salt),
+  };
+  const material = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    "PBKDF2",
+    false,
+    ["deriveKey"],
+  );
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", hash: "SHA-256", iterations: 600_000, salt },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt"],
+  );
+  const ciphertext = await crypto.subtle.encrypt(
+    {
+      name: "AES-GCM",
+      iv: nonce,
+      additionalData: encoder.encode(
+        JSON.stringify([1, header.ownerId, header.revision, header.salt]),
+      ),
+    },
+    key,
+    encoder.encode(JSON.stringify(memory)),
+  );
+  return {
+    ...header,
+    nonce: encode(nonce),
+    ciphertext: encode(new Uint8Array(ciphertext)),
+  };
 }
 
 describe("encrypted applicant memory", () => {
@@ -79,6 +123,115 @@ describe("encrypted applicant memory", () => {
       revision: 1,
       facts: [{ canonicalKey: "email" }],
     });
+  });
+
+  it("upgrades a v1 vault on save and rolls back a failed upgrade", async () => {
+    const ownerId = crypto.randomUUID();
+    const application = crypto.randomUUID();
+    const metadata = {
+      ownerId,
+      schemaVersion: 1 as const,
+      revision: 1,
+      createdAt: time,
+      updatedAt: time,
+    };
+    const document: SourceDocument = {
+      ...metadata,
+      id: crypto.randomUUID(),
+      kind: "notes",
+      title: "Synthetic contact",
+      contentHash: "0".repeat(64),
+      parserVersion: "1",
+      rawRef: "synthetic",
+      text: "synthetic@example.test",
+      importedAt: time,
+      sharingConsent: false,
+    };
+    const span: SourceSpan = {
+      ...metadata,
+      id: crypto.randomUUID(),
+      sourceId: document.id,
+      sourceRevision: document.revision,
+      start: 0,
+      end: document.text.length,
+      quote: document.text,
+    };
+    const memory: Memory = {
+      schemaVersion: 1,
+      ownerId,
+      revision: 3,
+      facts: [
+        fact(ownerId, {
+          scope: { kind: "application", id: application },
+          sourceSpanIds: [span.id],
+        }),
+      ],
+      documents: [document],
+      spans: [span],
+    };
+    const legacy = await legacyEnvelope(memory);
+    await database.vaults.add(legacy);
+    const foreign = await database.create(secret);
+    const foreignBefore = await foreign.exportEncrypted();
+    await expect(
+      fork.previewRestore(JSON.stringify({ ...legacy, version: 2 }), secret),
+    ).rejects.toThrow(/damaged/);
+    const backup = await fork.previewRestore(JSON.stringify(legacy), secret);
+    const restored = await backup.restore();
+    expect(restored.snapshot()).toEqual(memory);
+    expect(await fork.vaults.get(ownerId)).toMatchObject({
+      version: 2,
+      revision: 3,
+    });
+    expect(await database.vaults.get(ownerId)).toEqual(legacy);
+
+    const session = await database.openVault(ownerId, secret);
+    expect(session.snapshot()).toEqual(memory);
+    const save = (draft: Memory) => draft.facts.push(fact(ownerId));
+    const put = database.vaults.put.bind(database.vaults);
+    const failedWrite = vi
+      .spyOn(database.vaults, "put")
+      .mockImplementationOnce((row, key) =>
+        put(row, key).then(() => {
+          throw new Error("Synthetic transaction failure after put");
+        }),
+      );
+    try {
+      await expect(session.update(save)).rejects.toThrow(
+        /Synthetic transaction failure/,
+      );
+    } finally {
+      failedWrite.mockRestore();
+    }
+    expect(session.snapshot()).toEqual(memory);
+    expect(await database.vaults.get(ownerId)).toEqual(legacy);
+
+    await expect(session.update(save)).resolves.toBe(4);
+    expect(await database.vaults.get(ownerId)).toMatchObject({
+      version: 2,
+      revision: 4,
+    });
+    expect(await foreign.exportEncrypted()).toBe(foreignBefore);
+    const approved = session.snapshot();
+    session.lock();
+    foreign.lock();
+    database.close();
+    database = new MemoryDatabase(database.name);
+    const reopened = await database.openVault(ownerId, secret);
+    expect(reopened.snapshot()).toEqual(approved);
+    expect(reopened.snapshot()).toMatchObject({
+      ownerId,
+      revision: 4,
+      facts: [memory.facts[0], expect.objectContaining({ ownerId })],
+      documents: [document],
+      spans: [span],
+    });
+    expect(
+      eligibleFacts(reopened.snapshot(), { application: crypto.randomUUID() }),
+    ).not.toContainEqual(memory.facts[0]);
+    expect(eligibleFacts(reopened.snapshot(), { application })).toContainEqual(
+      memory.facts[0],
+    );
   });
 
   it("atomically rejects stale writes, invalid references and foreign ownership", async () => {

@@ -347,6 +347,23 @@ function snapshot(element: Candidate, id: string): Row | null {
       element.maxLength >= 0
         ? element.maxLength
         : null,
+    ...((element instanceof HTMLInputElement ||
+      element instanceof HTMLTextAreaElement) &&
+    element.minLength >= 0
+      ? { minLength: element.minLength }
+      : {}),
+    ...(input
+      ? {
+          constraints: Object.fromEntries(
+            ["min", "max", "step", "pattern", "multiple"].flatMap(
+              (attribute) => {
+                const value = input.getAttribute(attribute);
+                return value === null ? [] : [[attribute, value]];
+              },
+            ),
+          ),
+        }
+      : {}),
     options: manualOnly ? [] : options,
   };
   const fingerprint = JSON.stringify([
