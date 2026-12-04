@@ -15,7 +15,7 @@ const greenhouseCoordinates = new Set([
   "country_short_name",
 ]);
 
-const adapters: Partial<Record<AtsPlatform, AtsAdapter>> = {
+const adapters: Record<AtsPlatform, AtsAdapter> = {
   greenhouse: {
     // A structured location includes data from the location picker.
     requiresManual: (control) =>
@@ -25,6 +25,23 @@ const adapters: Partial<Record<AtsPlatform, AtsAdapter>> = {
     requiresManual: (control) =>
       /^(?:consent(?:[.\[]|$)|compliancePolicyId$)/.test(
         control.getAttribute("name") ?? "",
+      ),
+  },
+  ashby: {
+    // This system field is an attachment even if an integration renders it as text.
+    requiresManual: (control) =>
+      control.getAttribute("name") === "_systemfield_resume",
+  },
+  workday: {
+    // The wizard can place neutral field labels inside disclosure or agreement steps.
+    requiresManual: (_control, context, accessibleName) =>
+      context.some(
+        (node) =>
+          node instanceof HTMLElement &&
+          node.matches("fieldset, section, [role='group'], [role='region']") &&
+          /^(?:(?:self[- ]identification|voluntary disclosures?)|terms and conditions)$/i.test(
+            accessibleName(node),
+          ),
       ),
   },
 };
