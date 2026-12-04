@@ -22,10 +22,12 @@ const adapters: Record<AtsPlatform, AtsAdapter> = {
       greenhouseCoordinates.has(control.getAttribute("name") ?? ""),
   },
   lever: {
-    requiresManual: (control) =>
-      /^(?:consent(?:[.\[]|$)|compliancePolicyId$)/.test(
-        control.getAttribute("name") ?? "",
-      ),
+    requiresManual: (control) => {
+      const name = control.getAttribute("name");
+      return (
+        name === "compliancePolicyId" || /^consent(?:\.|\[|$)/.test(name ?? "")
+      );
+    },
   },
   ashby: {
     // This system field is an attachment even if an integration renders it as text.
