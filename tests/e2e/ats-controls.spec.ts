@@ -187,6 +187,11 @@ for (const fixture of cases) {
       await panel.locator("#question").fill(hosted.manual);
       await panel.locator("#answer").fill("Synthetic manual value");
       await panel.locator("#remember").click();
+      if (checksSession) {
+        await panel.locator("#question").fill("Middle name");
+        await panel.locator("#answer").fill("Synthetic");
+        await panel.locator("#remember").click();
+      }
       if (checksSession) await page.bringToFront();
       await panel.locator("#scan").click();
 
@@ -266,6 +271,13 @@ for (const fixture of cases) {
         await expect(approved).not.toBeChecked();
         await expect(fill).toBeDisabled();
         await approved.check();
+        await approval("Middle name").check();
+        await page.locator("#approved").evaluate((input) => {
+          input.addEventListener("input", () => {
+            const other = document.querySelector<HTMLInputElement>("#late");
+            if (other) other.value = "Site-entered value";
+          });
+        });
       }
       if (fixture.platform === "workday") {
         await form.evaluate((element) => {
@@ -287,6 +299,12 @@ for (const fixture of cases) {
       await expect(panel.locator("#status")).toContainText(
         "Filled 1 approved fields.",
       );
+      if (checksSession) {
+        await expect(panel.locator("#status")).toContainText(
+          "Field changed or already populated",
+        );
+        await expect(page.locator("#late")).toHaveValue("Site-entered value");
+      }
       await expect(page.locator("#approved")).toHaveValue(fixture.approved[2]);
       await expect(page.locator("#unapproved")).toBeEmpty();
       await expect(page.locator("#existing")).toHaveValue(fixture.existing[1]);

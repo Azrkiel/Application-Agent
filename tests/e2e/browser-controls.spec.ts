@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
-import { resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import type {} from "../../apps/extension/src/page-client";
 
 const builtBridge = resolve("apps/extension/.output/chrome-mv3/page.js");
@@ -24,6 +26,68 @@ function fill(page: Page, scanId: string, fieldId: string, value: string) {
     { scanId, fieldId, value },
   );
 }
+
+test("fills an actual React controlled input and updates the component state", async ({
+  page,
+}) => {
+  await openFixture(page, '<form id="root"></form>');
+  const fromExtension = createRequire(resolve("apps/extension/package.json"));
+  const react = fromExtension.resolve("react");
+  const reactDom = fromExtension.resolve("react-dom");
+  const scheduler = createRequire(reactDom).resolve("scheduler");
+  const modules = {
+    react: join(dirname(react), "cjs/react.production.js"),
+    "react-dom": join(dirname(reactDom), "cjs/react-dom.production.js"),
+    "react-dom/client": join(
+      dirname(reactDom),
+      "cjs/react-dom-client.production.js",
+    ),
+    scheduler: join(dirname(scheduler), "cjs/scheduler.production.js"),
+  };
+  const wrappers = await Promise.all(
+    Object.entries(modules).map(async ([name, path]) => {
+      const source = await readFile(path, "utf8");
+      return `${JSON.stringify(name)}: (require, module, exports) => {\n${source}\n}`;
+    }),
+  );
+  await page.addScriptTag({
+    content: `(() => {
+      const sources = { ${wrappers.join(",")} };
+      const loaded = new Map();
+      const require = (name) => {
+        if (loaded.has(name)) return loaded.get(name).exports;
+        const module = { exports: {} };
+        loaded.set(name, module);
+        sources[name](require, module, module.exports);
+        return module.exports;
+      };
+      const { createElement, useState } = require("react");
+      function Fixture() {
+        const [value, setValue] = useState("");
+        return [
+          createElement("label", { key: "label" }, "Controlled name",
+            createElement("input", { value, onChange: (event) => setValue(event.target.value) })
+          ),
+          createElement("output", { key: "state" }, value),
+        ];
+      }
+      require("react-dom/client").createRoot(document.getElementById("root"))
+        .render(createElement(Fixture));
+    })();`,
+  });
+  await expect(page.getByLabel("Controlled name")).toBeEmpty();
+  const scan = await page.evaluate(() =>
+    globalThis.applicationAgentStarter?.scan(),
+  );
+  if (!scan) throw Error("Missing scan.");
+  expect(
+    await fill(page, scan.scanId, scan.fields[0].id, "Jordan"),
+  ).toMatchObject({
+    ok: true,
+  });
+  await expect(page.getByLabel("Controlled name")).toHaveValue("Jordan");
+  await expect(page.locator("output")).toHaveText("Jordan");
+});
 
 test("scans standard choices and exposes ambiguous widgets as manual", async ({
   page,
