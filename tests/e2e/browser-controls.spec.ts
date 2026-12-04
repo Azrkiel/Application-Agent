@@ -296,6 +296,69 @@ test("uses the native setter, validates without invalid or submit events, and ch
   );
 });
 
+test("retires changed options and detects constraint changes during event delivery", async ({
+  page,
+}) => {
+  const scan = await openFixture(
+    page,
+    `<form>
+      <label>Office<select id="office">
+        <option value="">Choose</option><option value="south">South</option>
+      </select></label>
+      <label>Site-controlled answer<input id="controlled"></label>
+      <label>Independent answer<input id="independent"></label>
+      <button>Submit</button>
+    </form>`,
+  );
+  await page.evaluate(() => {
+    const option = document.querySelector<HTMLOptionElement>('[value="south"]');
+    const controlled = document.querySelector<HTMLInputElement>("#controlled");
+    const form = document.querySelector("form");
+    if (!option || !controlled || !form) throw Error("Missing fixture.");
+    option.disabled = true;
+    option.disabled = false;
+    controlled.addEventListener("input", () => {
+      // Matches the approved value but changes the original field contract.
+      controlled.pattern = "[A-Z]+";
+    });
+    const events: string[] = [];
+    for (const name of [
+      "input",
+      "change",
+      "blur",
+      "invalid",
+      "click",
+      "submit",
+    ]) {
+      form.addEventListener(
+        name,
+        (event) => {
+          events.push(name + ":" + (event.target as Element).id);
+          form.dataset.events = events.join(" ");
+        },
+        true,
+      );
+    }
+  });
+  const [office, controlled, independent] = scan.fields;
+  expect(await fill(page, scan.scanId, office.id, "south")).toMatchObject({
+    ok: false,
+  });
+  expect(await fill(page, scan.scanId, controlled.id, "EXACT")).toMatchObject({
+    ok: false,
+  });
+  expect(await fill(page, scan.scanId, independent.id, "Exact")).toMatchObject({
+    ok: true,
+  });
+  await expect(page.locator("#office")).toHaveValue("");
+  await expect(page.locator("#controlled")).toHaveValue("EXACT");
+  await expect(page.locator("#independent")).toHaveValue("Exact");
+  await expect(page.locator("form")).toHaveAttribute(
+    "data-events",
+    "input:controlled input:independent change:independent blur:independent",
+  );
+});
+
 test("keeps open shadow controls bound to their own host and label scope", async ({
   page,
 }) => {

@@ -9,6 +9,7 @@ type Row = {
   anchor: Candidate;
   elements: Candidate[];
   context: Node[];
+  guards: Element[];
   fingerprint: string;
   choice?: ReadonlyMap<string, HTMLInputElement>;
 };
@@ -33,6 +34,18 @@ const selector =
 const manualInputTypes = new Set(["file", "password", "range", "color"]);
 const customRoles = new Set(["combobox", "checkbox", "radio"]);
 const groups = "fieldset, [role='group'], [role='radiogroup']";
+const textConstraints = [
+  "type",
+  "value",
+  "required",
+  "multiple",
+  "pattern",
+  "min",
+  "max",
+  "step",
+  "minlength",
+  "maxlength",
+];
 const stateAttributes = [
   "id",
   "name",
@@ -389,6 +402,24 @@ function snapshot(element: Candidate, id: string): Row | null {
   }
   const named = Boolean(name);
   const context = contextOf(members);
+  const guards = new Set<Element>();
+  for (const member of members) {
+    for (const reference of labelReferences(member)) guards.add(reference);
+    if (isNative(member)) {
+      for (const label of member.labels ?? []) guards.add(label);
+    }
+  }
+  for (const node of context) {
+    if (!(node instanceof HTMLElement) || !node.matches(groups)) continue;
+    guards.add(node);
+    for (const reference of labelReferences(node)) guards.add(reference);
+    const legend = node.querySelector(":scope > legend");
+    if (legend) guards.add(legend);
+  }
+  if (element instanceof HTMLSelectElement) {
+    for (const option of element.querySelectorAll("option, optgroup"))
+      guards.add(option);
+  }
   const protectedField =
     input?.type === "password" ||
     (named && sensitive(element, name)) ||
@@ -414,7 +445,7 @@ function snapshot(element: Candidate, id: string): Row | null {
     options: protectedField ? [] : options,
   };
   const fingerprint = JSON.stringify([
-    field,
+    { ...field, existingValuePresent: undefined },
     members.map((member) => [
       stateAttributes.map((attribute) => member.getAttribute(attribute)),
       member instanceof HTMLInputElement && choice ? member.value : null,
@@ -425,6 +456,7 @@ function snapshot(element: Candidate, id: string): Row | null {
     anchor,
     elements: members,
     context,
+    guards: [...guards],
     fingerprint,
     choice,
   };
@@ -432,7 +464,25 @@ function snapshot(element: Candidate, id: string): Row | null {
 
 const changed = { ok: false, reason: "Field changed or already populated" };
 
-function fill(row: Row, value: string) {
+function validTextValue(
+  target: HTMLInputElement | HTMLTextAreaElement,
+  setter: (value: string) => void,
+  value: string,
+) {
+  const probe = document.createElement(target.localName) as typeof target;
+  for (const attribute of textConstraints) {
+    const current = target.getAttribute(attribute);
+    if (current !== null) probe.setAttribute(attribute, current);
+  }
+  setter.call(probe, value);
+  return (
+    probe.value === value &&
+    probe.validity.valid &&
+    (probe.minLength < 0 || value.length >= probe.minLength)
+  );
+}
+
+function fill(row: Row, value: string, sessionIsCurrent: () => boolean) {
   const first = row.elements[0];
   const target = row.choice ? row.choice.get(value) : first;
   if (
@@ -455,6 +505,14 @@ function fill(row: Row, value: string) {
   const property = row.choice ? "checked" : "value";
   const setter = Object.getOwnPropertyDescriptor(prototype, property)?.set;
   if (!setter) return { ok: false, reason: "Unsupported field" };
+  if (
+    target.validity.customError ||
+    (!row.choice &&
+      !(target instanceof HTMLSelectElement) &&
+      !validTextValue(target, setter, value))
+  )
+    return { ok: false, reason: "Value failed browser validation" };
+
   const intended = row.choice ? true : value;
   const read = () =>
     row.choice && target instanceof HTMLInputElement
@@ -462,19 +520,19 @@ function fill(row: Row, value: string) {
       : target.value;
   const previous = read();
   const path = pathOf(target).join(".");
-  const isCurrent = () =>
-    visible(target) &&
-    pathOf(target).join(".") === path &&
-    sameNodes(row.context, contextOf(row.elements)) &&
-    read() === intended;
+  const isCurrent = () => {
+    if (
+      !sessionIsCurrent() ||
+      read() !== intended ||
+      !target.validity.valid ||
+      pathOf(target).join(".") !== path
+    )
+      return false;
+    const current = snapshot(first, row.field.id);
+    return current !== null && sameRow(row, current);
+  };
   setter.call(target, intended);
-  if (
-    read() !== intended ||
-    !target.validity.valid ||
-    ("minLength" in target &&
-      target.minLength >= 0 &&
-      value.length < target.minLength)
-  ) {
+  if (read() !== intended || !target.validity.valid) {
     setter.call(target, previous);
     return { ok: false, reason: "Value failed browser validation" };
   }
@@ -487,7 +545,7 @@ function fill(row: Row, value: string) {
   if (isCurrent()) {
     target.dispatchEvent(new FocusEvent("blur", { composed: true }));
   }
-  const ok = isCurrent() && target.validity.valid;
+  const ok = isCurrent();
   return { ok, reason: ok ? "Filled" : "Site changed value; inspect manually" };
 }
 
@@ -496,6 +554,7 @@ function sameRow(row: Row, current: Row) {
     row.anchor === current.anchor &&
     sameNodes(row.elements, current.elements) &&
     sameNodes(row.context, current.context) &&
+    sameNodes(row.guards, current.guards) &&
     row.fingerprint === current.fingerprint
   );
 }
@@ -506,6 +565,7 @@ function createBridge(): PageBridge {
   let scannedUrl = "";
   let rows = new Map<string, Row>();
   let memberIds = new Map<Node, string>();
+  let guardedIds = new Map<Element, Set<string>>();
   let pendingChange: { first: number; latest: number } | undefined;
   let navigated = false;
   const retired = new Set<string>();
@@ -522,16 +582,32 @@ function createBridge(): PageBridge {
       records.flatMap((record) => Array.from(record.removedNodes)),
     );
     for (const record of records) {
-      if (!record.attributeName || !controlAttributes.has(record.attributeName))
-        continue;
-      const id = memberIds.get(record.target);
-      if (id) retired.add(id);
+      if (record.attributeName && controlAttributes.has(record.attributeName)) {
+        const id = memberIds.get(record.target);
+        if (id) retired.add(id);
+      }
+      // Retire options and label references edited and restored between scans.
+      // A group container's other fields can change independently.
+      let node =
+        record.target instanceof Element
+          ? record.target
+          : record.target.parentElement;
+      while (node) {
+        if (
+          !node.matches(groups) ||
+          (node === record.target && record.type === "attributes")
+        ) {
+          for (const id of guardedIds.get(node) ?? []) retired.add(id);
+        }
+        node = node.parentElement;
+      }
     }
     if (!removed.size) return;
     for (const [id, row] of rows) {
       if (
         removed.has(row.anchor) ||
         row.elements.some((node) => removed.has(node)) ||
+        row.guards.some((node) => removed.has(node)) ||
         row.context.some((node) => removed.has(node))
       )
         retired.add(id);
@@ -584,7 +660,10 @@ function createBridge(): PageBridge {
         if (!row) continue;
         const old = previous.get(element);
         row.field.id =
-          old && !retired.has(old.field.id) && sameRow(old, row)
+          old &&
+          !retired.has(old.field.id) &&
+          old.field.existingValuePresent === row.field.existingValuePresent &&
+          sameRow(old, row)
             ? old.field.id
             : "f-" + crypto.randomUUID();
         next.set(row.field.id, row);
@@ -595,6 +674,14 @@ function createBridge(): PageBridge {
           elements.map((element) => [element, field.id] as const),
         ),
       );
+      guardedIds = new Map();
+      for (const { field, guards } of rows.values()) {
+        for (const guard of guards) {
+          const ids = guardedIds.get(guard) ?? new Set<string>();
+          ids.add(field.id);
+          guardedIds.set(guard, ids);
+        }
+      }
       pendingChange = undefined;
       navigated = false;
       retired.clear();
@@ -642,7 +729,12 @@ function createBridge(): PageBridge {
         !sameRow(row, current)
       )
         return changed;
-      return fill(current, value);
+      return fill(
+        current,
+        value,
+        () =>
+          !navigated && location.href === scannedUrl && expectedId === scanId,
+      );
     },
   };
 }
