@@ -50,7 +50,8 @@ def completed_response(output=OUTPUT_TEXT):
 
 def draft_app(handler, **settings):
     config = DraftConfig(
-        token=SecretStr(LOCAL_TOKEN), api_key=SecretStr(PROVIDER_KEY), origin=ORIGIN, **settings
+        token=SecretStr(LOCAL_TOKEN), provider="api-key",
+        api_key=SecretStr(PROVIDER_KEY), origin=ORIGIN, **settings,
     )
     return create_app(config, transport=httpx2.MockTransport(handler))
 

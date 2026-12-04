@@ -36,6 +36,7 @@ import {
   STYLE_NOTES_LIMIT,
 } from "./voice-profile";
 import { isEmploymentExperienceField } from "./experience-proposals";
+import type { useDraftConnection } from "./draft-connection";
 import { WritingRevision } from "./writing-review";
 import writingSkill from "../../../skills/writing/SKILL.md?raw";
 
@@ -337,6 +338,7 @@ export function ApplicationMaterials({
   memory,
   page,
   conflictingFieldIds,
+  draftConnection,
   assertCurrent,
   onDraft,
   invalidateDraft,
@@ -345,6 +347,7 @@ export function ApplicationMaterials({
   memory: Memory;
   page: PageScan | null;
   conflictingFieldIds: ReadonlySet<string>;
+  draftConnection: ReturnType<typeof useDraftConnection>;
   assertCurrent: () => Promise<unknown>;
   onDraft: (value: Proposal) => void;
   invalidateDraft?: (fieldId: string) => void;
@@ -363,8 +366,17 @@ export function ApplicationMaterials({
   const [sampleId, setSampleId] = useState("");
   const [voiceNotes, setVoiceNotes] = useState("");
   const [revisionEditor, setRevisionEditor] = useState(0);
-  const [endpoint, setEndpoint] = useState("http://127.0.0.1:8000/v1/draft");
-  const [token, setToken] = useState("");
+  const {
+    endpoint,
+    setEndpoint,
+    token,
+    setToken,
+    connection,
+    connectionBusy,
+    connectionStatus,
+    clearConnection,
+    manageConnection,
+  } = draftConnection;
   const pending = useRef<AbortController | null>(null);
   const draftAttempt = useRef(0);
   const fields = (page?.fields ?? []).filter(
@@ -427,6 +439,9 @@ export function ApplicationMaterials({
   useEffect(() => {
     return () => pending.current?.abort();
   }, [memory.revision, page?.scanId]);
+  const readyForDraft =
+    connection?.state === "connected" &&
+    (connection.provider === "api-key" || Boolean(connection.connectionId));
 
   async function execute(action: () => Promise<void>) {
     try {
@@ -536,7 +551,7 @@ export function ApplicationMaterials({
           }}
         >
           <option value="local">Offline evidence draft</option>
-          <option value="outbound">ChatGPT handoff or optional API</option>
+          <option value="outbound">ChatGPT plan or manual handoff</option>
         </select>
       </label>
       {mode === "outbound" && (
@@ -632,6 +647,135 @@ export function ApplicationMaterials({
       >
         {mode === "local" ? "Draft locally" : "Prepare outbound prompt"}
       </button>
+      {mode === "outbound" && (
+        <details open>
+          <summary>Connected drafting</summary>
+          <label>
+            Local draft endpoint{" "}
+            <input
+              value={endpoint}
+              onChange={(event) => {
+                pending.current?.abort();
+                clearConnection();
+                setEndpoint(event.target.value);
+              }}
+            />
+          </label>
+          <label>
+            Local authorization token{" "}
+            <input
+              type="password"
+              value={token}
+              onChange={(event) => {
+                pending.current?.abort();
+                clearConnection();
+                setToken(event.target.value);
+              }}
+            />
+          </label>
+          {connection?.provider !== "api-key" &&
+            connection?.state !== "connected" && (
+              <button
+                disabled={!token || connectionBusy}
+                onClick={() => void manageConnection("connect")}
+              >
+                Continue with ChatGPT
+              </button>
+            )}
+          <button
+            disabled={!token || connectionBusy}
+            onClick={() => void manageConnection("status")}
+          >
+            Check connection
+          </button>
+          {connection?.provider === "chatgpt" &&
+            connection.state !== "disconnected" && (
+              <>
+                <button
+                  disabled={connectionBusy}
+                  onClick={() => {
+                    pending.current?.abort();
+                    void manageConnection("disconnect");
+                  }}
+                >
+                  Disconnect ChatGPT
+                </button>{" "}
+                <a
+                  href="https://chatgpt.com/settings/usage"
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Manage usage
+                </a>
+              </>
+            )}
+          <p role="status">
+            {connectionStatus ||
+              (connection?.provider === "api-key"
+                ? "Connected with OpenAI API key billing."
+                : connection?.state === "connected"
+                  ? `Connected to your ChatGPT plan${connection.email ? ` as ${connection.email}` : ""}.`
+                  : connection?.state === "permission_required"
+                    ? "Allow ChatGPT plan usage to send a draft."
+                    : connection?.state === "reauthorize"
+                      ? "Continue with ChatGPT to reconnect your account."
+                      : "Connect your ChatGPT account to use its plan for eligible drafts.")}
+          </p>
+          {currentDraft && (
+            <>
+              <label>
+                Review evidence to send{" "}
+                <textarea
+                  rows={5}
+                  value={JSON.stringify(currentDraft.packet, null, 2)}
+                  readOnly
+                />
+              </label>
+              <button
+                disabled={!readyForDraft || connectionBusy}
+                onClick={() =>
+                  void execute(async () => {
+                    if (!connection || !readyForDraft) return;
+                    const provider =
+                      connection.provider === "chatgpt"
+                        ? `your ChatGPT plan${connection.email ? ` (${connection.email})` : ""}`
+                        : "the configured OpenAI API key (API billing)";
+                    if (
+                      !confirm(
+                        `Send the reviewed evidence and sample using ${provider}?`,
+                      )
+                    )
+                      return;
+                    pending.current?.abort();
+                    const controller = new AbortController();
+                    pending.current = controller;
+                    try {
+                      await assertCurrent();
+                      controller.signal.throwIfAborted();
+                      assertEvidence(currentDraft);
+                      const generated = await apiProvider(
+                        endpoint,
+                        token,
+                        connection,
+                      ).generate(currentDraft.packet, controller.signal);
+                      controller.signal.throwIfAborted();
+                      await check(generated, currentDraft);
+                    } finally {
+                      if (pending.current === controller)
+                        pending.current = null;
+                    }
+                  })
+                }
+              >
+                Send reviewed packet
+              </button>{" "}
+              <button onClick={() => pending.current?.abort()}>
+                Cancel request
+              </button>
+            </>
+          )}
+        </details>
+      )}
       {mode === "outbound" && currentDraft && (
         <>
           <p>{WRITING_SKILL_LABEL}</p>
@@ -669,63 +813,6 @@ export function ApplicationMaterials({
           >
             Validate pasted response
           </button>
-          <details>
-            <summary>Optional authorized API</summary>
-            <label>
-              Local draft endpoint{" "}
-              <input
-                value={endpoint}
-                onChange={(event) => setEndpoint(event.target.value)}
-              />
-            </label>
-            <label>
-              Local authorization token{" "}
-              <input
-                type="password"
-                value={token}
-                onChange={(event) => setToken(event.target.value)}
-              />
-            </label>
-            <button
-              disabled={!token}
-              onClick={() =>
-                void execute(async () => {
-                  if (
-                    !confirm(
-                      "Send the reviewed evidence and sample to the configured provider?",
-                    )
-                  )
-                    return;
-                  pending.current?.abort();
-                  const controller = new AbortController();
-                  pending.current = controller;
-                  try {
-                    const granted = await chrome.permissions.request({
-                      origins: ["http://127.0.0.1/*"],
-                    });
-                    if (!granted)
-                      throw new Error("Local API permission was declined.");
-                    await assertCurrent();
-                    controller.signal.throwIfAborted();
-                    assertEvidence(currentDraft);
-                    const generated = await apiProvider(
-                      endpoint,
-                      token,
-                    ).generate(currentDraft.packet, controller.signal);
-                    controller.signal.throwIfAborted();
-                    await check(generated, currentDraft);
-                  } finally {
-                    if (pending.current === controller) pending.current = null;
-                  }
-                })
-              }
-            >
-              Send reviewed packet
-            </button>{" "}
-            <button onClick={() => pending.current?.abort()}>
-              Cancel request
-            </button>
-          </details>
         </>
       )}
       <p role="status">{status}</p>
