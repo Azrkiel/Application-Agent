@@ -696,6 +696,28 @@ export function eligibleFacts(
   now = new Date(),
 ): Fact[] {
   const instant = now.toISOString();
+  const spans = new Map(memory.spans.map((span) => [span.id, span]));
+  const documents = new Map(
+    memory.documents.map((source) => [source.id, source]),
+  );
+  const validSpans = new Set<string>();
+  for (const span of spans.values()) {
+    const source = documents.get(span.sourceId);
+    if (
+      (source?.kind === "resume" || source?.kind === "notes") &&
+      source.ownerId === memory.ownerId &&
+      span.ownerId === memory.ownerId &&
+      !source.deletedAt &&
+      !span.deletedAt &&
+      source.revision === span.sourceRevision &&
+      span.start >= 0 &&
+      span.end > span.start &&
+      span.end <= source.text.length &&
+      source.text.slice(span.start, span.end) === span.quote
+    ) {
+      validSpans.add(span.id);
+    }
+  }
   return memory.facts.filter(
     (fact) =>
       fact.ownerId === memory.ownerId &&
@@ -703,6 +725,7 @@ export function eligibleFacts(
       !fact.deletedAt &&
       fact.sensitivity === "ordinary" &&
       (!fact.validUntil || fact.validUntil > instant) &&
-      permits(fact.scope, context),
+      permits(fact.scope, context) &&
+      fact.sourceSpanIds.every((id) => validSpans.has(id)),
   );
 }

@@ -108,6 +108,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
     await panel
       .getByLabel("Document", { exact: true })
       .setInputFiles("tests/fixtures/synthetic-jordan.pdf");
+    await panel.getByLabel(/Allow excerpts from this document/).check();
     await panel.getByRole("button", { name: "Import document" }).click();
     await expect(
       panel.getByRole("blockquote").filter({ hasText: "Jordan Example" }),
@@ -142,7 +143,7 @@ test("imports evidence, fills approved answers, exports a résumé, and reuses o
       .getByLabel("Document", { exact: true })
       .setInputFiles("tests/fixtures/synthetic-essay.txt");
     await panel.getByLabel("I wrote this essay.").check();
-    await panel.getByLabel(/Allow excerpts from this essay/).check();
+    await panel.getByLabel(/Allow excerpts from this document/).check();
     await panel.getByRole("button", { name: "Import document" }).click();
     await expect(panel.getByLabel("Extracted source text")).toHaveValue(
       /The bracket still scraped/,

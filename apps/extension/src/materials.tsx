@@ -250,8 +250,8 @@ export function CandidateSources({
           <input type="checkbox" name="authored" /> I wrote this essay.
         </label>
         <label>
-          <input type="checkbox" name="share" /> Allow excerpts from this essay
-          in reviewed model prompts.
+          <input type="checkbox" name="share" /> Allow excerpts from this
+          document in reviewed model prompts.
         </label>
         <button disabled={busy}>Import document</button>
       </form>

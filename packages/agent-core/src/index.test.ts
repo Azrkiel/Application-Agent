@@ -132,3 +132,86 @@ it("keeps a confirmed motive scoped to this exact application and prompt", () =>
     getEvidence(application, "Describe your experience with CAD work."),
   ).toEqual([]);
 });
+
+it("requires current literal résumé evidence and both sharing permissions before ranking", () => {
+  const source = {
+    id: crypto.randomUUID(),
+    ownerId,
+    schemaVersion: 1 as const,
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+    kind: "resume" as const,
+    title: "Synthetic résumé",
+    text: "I modeled a bracket in CAD.",
+    contentHash: "a".repeat(64),
+    parserVersion: "test",
+    rawRef: "fixture",
+    importedAt: now,
+    sharingConsent: true,
+  };
+  const span = {
+    id: crypto.randomUUID(),
+    ownerId,
+    schemaVersion: 1 as const,
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+    sourceId: source.id,
+    sourceRevision: 1,
+    start: 0,
+    end: source.text.length,
+    quote: source.text,
+  };
+  const linked = { ...confirmed, sourceSpanIds: [span.id] };
+  const snapshot = {
+    ...memory,
+    documents: [source],
+    spans: [span],
+    facts: [linked],
+  };
+  const evidence = (
+    input: Memory,
+    sharing: "local" | "outbound" = "outbound",
+  ) => prepareDraft(input, {}, field, { ...rules, sharing }).packet.evidence;
+  expect(evidence(snapshot)).toEqual([
+    {
+      factId: linked.id,
+      factRevision: linked.revision,
+      spanIds: [span.id],
+      quote: span.quote,
+    },
+  ]);
+  for (const invalidSource of [
+    { ...source, ownerId: crypto.randomUUID() },
+    { ...source, deletedAt: now },
+    { ...source, revision: 2 },
+    { ...source, text: "A different excerpt." },
+    { ...source, kind: "essay" as const },
+  ]) {
+    expect(
+      evidence({ ...snapshot, documents: [invalidSource] }, "local"),
+    ).toEqual([]);
+  }
+  for (const invalidFact of [
+    { ...linked, ownerId: crypto.randomUUID() },
+    { ...linked, validUntil: "2000-01-01T00:00:00.000Z" },
+    {
+      ...linked,
+      scope: { kind: "application" as const, id: crypto.randomUUID() },
+    },
+  ]) {
+    expect(evidence({ ...snapshot, facts: [invalidFact] }, "local")).toEqual(
+      [],
+    );
+  }
+  const privateSource = {
+    ...snapshot,
+    documents: [{ ...source, sharingConsent: false }],
+  };
+  expect(evidence(privateSource)).toEqual([]);
+  expect(evidence(privateSource, "local")).toHaveLength(1);
+  expect(
+    evidence({ ...snapshot, facts: [{ ...linked, sharingConsent: false }] }),
+  ).toEqual([]);
+});
