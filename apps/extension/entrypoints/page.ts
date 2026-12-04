@@ -1,4 +1,5 @@
 import { defineUnlistedScript } from "wxt/utils/define-unlisted-script";
+import { applicationAdapter, type AtsAdapter } from "../src/ats-adapters";
 import { manual, type Field } from "../src/core";
 import type { PageBridge } from "../src/page-client";
 
@@ -9,6 +10,7 @@ type Row = {
   anchor: Candidate;
   elements: Candidate[];
   context: Node[];
+  guards: Element[];
   fingerprint: string;
   choice?: ReadonlyMap<string, HTMLInputElement>;
 };
@@ -32,6 +34,19 @@ const selector =
   "input, textarea, select, [contenteditable], [role='combobox'], [role='checkbox'], [role='radio']";
 const manualInputTypes = new Set(["file", "password", "range", "color"]);
 const customRoles = new Set(["combobox", "checkbox", "radio"]);
+const groups = "fieldset, [role='group'], [role='radiogroup']";
+const textConstraints = [
+  "type",
+  "value",
+  "required",
+  "multiple",
+  "pattern",
+  "min",
+  "max",
+  "step",
+  "minlength",
+  "maxlength",
+];
 const stateAttributes = [
   "id",
   "name",
@@ -41,6 +56,10 @@ const stateAttributes = [
   "aria-label",
   "aria-labelledby",
   "aria-required",
+  "aria-checked",
+  "aria-controls",
+  "aria-activedescendant",
+  "contenteditable",
   "required",
   "multiple",
   "pattern",
@@ -61,6 +80,7 @@ const controlAttributes = new Set([
   "readonly",
   "placeholder",
   "title",
+  "data-honeypot",
 ]);
 
 const clean = (text: string) => text.replace(/\s+/g, " ").trim();
@@ -124,6 +144,11 @@ function label(element: Candidate) {
   );
 }
 
+function groupName(group: HTMLElement) {
+  const legend = group.querySelector<HTMLElement>(":scope > legend");
+  return label(group) || clean(legend?.innerText ?? "");
+}
+
 function sensitive(element: Candidate, name: string) {
   const attached = isNative(element)
     ? Array.from(element.labels ?? [], (node) => node.innerText)
@@ -154,8 +179,8 @@ function visible(element: Candidate) {
   if (
     bounds.width <= 1 ||
     bounds.height <= 1 ||
-    bounds.right < 0 ||
-    bounds.bottom < 0
+    bounds.right + window.scrollX <= 0 ||
+    bounds.bottom + window.scrollY <= 0
   )
     return false;
   for (
@@ -167,13 +192,22 @@ function visible(element: Candidate) {
     if (
       style.visibility !== "visible" ||
       style.opacity === "0" ||
+      style.contentVisibility === "hidden" ||
+      /^rect\(0px, 0px, 0px, 0px\)$/.test(style.clip) ||
       ancestor.matches(
-        "[hidden], [inert], [aria-hidden='true' i], [aria-disabled='true' i], [aria-readonly='true' i]",
+        "[hidden], [inert], [data-honeypot], [aria-hidden='true' i], [aria-disabled='true' i], [aria-readonly='true' i]",
       )
     )
       return false;
   }
   return true;
+}
+
+function honeypot(element: Candidate, name: string) {
+  const marker = [name, element.id, element.getAttribute("name")].join(" ");
+  return /\b(?:honey[ _-]?pot|spam[ _-]?trap|leave (?:this|the) field (?:blank|empty)|do not fill (?:this|the) field)\b/i.test(
+    marker.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " "),
+  );
 }
 
 function composedParent(element: Element) {
@@ -203,8 +237,8 @@ function pathOf(element: Element) {
 }
 
 function choicesFor(input: HTMLInputElement) {
-  const fieldset = input.closest("fieldset");
-  if (!input.name) return { members: [input], fieldset };
+  const group = input.closest<HTMLElement>(groups);
+  if (!input.name) return { members: [input], group };
   const members = Array.from(
     treeScope(input)?.querySelectorAll<HTMLInputElement>("input") ?? [],
   ).filter(
@@ -212,9 +246,22 @@ function choicesFor(input: HTMLInputElement) {
       member.type === input.type &&
       member.name === input.name &&
       member.form === input.form &&
-      (input.type === "radio" || member.closest("fieldset") === fieldset),
+      (input.type === "radio" || member.closest(groups) === group),
   );
-  return { members, fieldset };
+  return { members, group };
+}
+
+function listboxOptions(element: Candidate): Field["options"] {
+  const listbox = treeScope(element)?.getElementById(
+    element.getAttribute("aria-controls") ?? "",
+  );
+  if (!listbox?.matches("[role='listbox']") || !visible(listbox)) return [];
+  return Array.from(listbox.querySelectorAll<HTMLElement>("[role='option']"))
+    .filter(visible)
+    .flatMap((option) => {
+      const name = label(option) || clean(option.innerText);
+      return name ? [{ label: name, value: name }] : [];
+    });
 }
 
 function contextOf(elements: Candidate[]) {
@@ -253,7 +300,11 @@ function* candidates(
   }
 }
 
-function snapshot(element: Candidate, id: string): Row | null {
+function snapshot(
+  element: Candidate,
+  id: string,
+  adapter: AtsAdapter | undefined,
+): Row | null {
   if (!visible(element)) return null;
   const input = element instanceof HTMLInputElement ? element : null;
   const nativeManual = input !== null && manualInputTypes.has(input.type);
@@ -262,8 +313,11 @@ function snapshot(element: Candidate, id: string): Row | null {
     !(element instanceof HTMLSelectElement);
   if (input && !inputTypes.has(input.type) && !nativeManual) return null;
   if (!isNative(element) && !custom && !element.isContentEditable) return null;
+  if (!isNative(element) && !custom && !element.hasAttribute("contenteditable"))
+    return null;
 
   let name = label(element);
+  if (honeypot(element, name)) return null;
   let members = [element];
   let anchor = element;
   let choice: Map<string, HTMLInputElement> | undefined;
@@ -272,45 +326,67 @@ function snapshot(element: Candidate, id: string): Row | null {
     custom ||
     nativeManual ||
     Boolean(input?.hasAttribute("list"));
-  let existing = isNative(element) && Boolean(element.value);
-  let required = isNative(element) && element.required;
-  let type = isNative(element) ? element.type : "unsupported";
-  let options: Field["options"] = [];
+  let existing = isNative(element)
+    ? Boolean(element.value)
+    : element.isContentEditable
+      ? Boolean(clean(element.innerText))
+      : element.getAttribute("aria-checked") === "true";
+  let required =
+    (isNative(element) && element.required) ||
+    element.matches("[aria-required='true' i]");
+  let type = isNative(element)
+    ? element.type
+    : element.getAttribute("role") || "contenteditable";
+  let options = element.matches("[role='combobox']")
+    ? listboxOptions(element)
+    : [];
 
   if (
     element instanceof HTMLInputElement &&
     (type === "radio" || type === "checkbox")
   ) {
-    const { members: group, fieldset } = choicesFor(element);
-    const firstVisible = group.find(visible);
+    const { members: group, group: container } = choicesFor(element);
+    const firstVisible = group.find(
+      (member) => visible(member) && !honeypot(member, label(member)),
+    );
     if (firstVisible !== element) return null;
-    const legend = fieldset?.querySelector<HTMLElement>(":scope > legend");
-    const groupLabel = clean(legend?.innerText ?? "");
-    anchor = fieldset ?? element;
+    const groupLabel = container ? groupName(container) : "";
+    anchor = container ?? element;
     members = group;
     name = groupLabel || name;
     existing = group.some((member) => member.checked || member.indeterminate);
-    required = group.some((member) => member.required);
+    required ||=
+      Boolean(container?.matches("[aria-required='true' i]")) ||
+      group.some(
+        (member) =>
+          member.required || member.matches("[aria-required='true' i]"),
+      );
     const labels = group.map(label);
     const values = group.map((member) => member.getAttribute("value") ?? "");
     unsupported ||=
       !groupLabel ||
       !element.name ||
       group.some(
-        (member) => !visible(member) || member.closest("fieldset") !== fieldset,
+        (member) =>
+          !visible(member) ||
+          honeypot(member, label(member)) ||
+          member.closest(groups) !== container,
       ) ||
       labels.some((item) => !item) ||
       values.some((value) => !value.trim()) ||
       new Set(labels).size !== group.length ||
       new Set(values).size !== group.length ||
       (type === "checkbox" && (group.length !== 1 || required));
-    if (!unsupported) {
+    options = group.flatMap((member, index) =>
+      labels[index] &&
+      values[index].trim() &&
+      visible(member) &&
+      !honeypot(member, labels[index])
+        ? [{ label: labels[index], value: values[index] }]
+        : [],
+    );
+    if (!unsupported)
       choice = new Map(group.map((member) => [member.value, member]));
-      options = group.map((member, index) => ({
-        label: labels[index],
-        value: member.value,
-      }));
-    }
   } else if (element instanceof HTMLSelectElement) {
     type = element.multiple ? "select-multiple" : "select-one";
     const allOptions = Array.from(element.options);
@@ -329,16 +405,43 @@ function snapshot(element: Candidate, id: string): Row | null {
       new Set(allOptions.map((option) => option.value)).size !==
         allOptions.length;
   }
-  if (!name) return null;
-
-  const manualOnly =
-    unsupported ||
-    sensitive(element, name) ||
-    members.some((member) => sensitive(member, label(member)));
+  const named = Boolean(name);
+  const context = contextOf(members);
+  const guards = new Set<Element>();
+  for (const member of members) {
+    for (const reference of labelReferences(member)) guards.add(reference);
+    if (isNative(member)) {
+      for (const label of member.labels ?? []) guards.add(label);
+    }
+  }
+  for (const node of context) {
+    if (!(node instanceof HTMLElement) || !node.matches(groups)) continue;
+    guards.add(node);
+    for (const reference of labelReferences(node)) guards.add(reference);
+    const legend = node.querySelector(":scope > legend");
+    if (legend) guards.add(legend);
+  }
+  if (element instanceof HTMLSelectElement) {
+    for (const option of element.querySelectorAll("option, optgroup"))
+      guards.add(option);
+  }
+  const protectedField =
+    input?.type === "password" ||
+    members.some((member) =>
+      adapter?.requiresManual(member, context, groupName),
+    ) ||
+    (named && sensitive(element, name)) ||
+    members.some((member) => sensitive(member, label(member))) ||
+    context.some((node) => {
+      if (!(node instanceof HTMLElement) || !node.matches(groups)) return false;
+      const name = groupName(node);
+      return Boolean(name) && sensitive(node, name);
+    });
+  const manualOnly = !named || unsupported || protectedField;
   const field: Omit<Field, "id"> = {
-    label: name,
+    label: name || "Unlabeled field",
     type,
-    existingValuePresent: !manualOnly && existing,
+    existingValuePresent: !protectedField && existing,
     sensitive: manualOnly,
     required,
     maxLength:
@@ -364,10 +467,10 @@ function snapshot(element: Candidate, id: string): Row | null {
           ),
         }
       : {}),
-    options: manualOnly ? [] : options,
+    options: protectedField ? [] : options,
   };
   const fingerprint = JSON.stringify([
-    field,
+    { ...field, existingValuePresent: undefined },
     members.map((member) => [
       stateAttributes.map((attribute) => member.getAttribute(attribute)),
       member instanceof HTMLInputElement && choice ? member.value : null,
@@ -377,7 +480,8 @@ function snapshot(element: Candidate, id: string): Row | null {
     field: { ...field, id },
     anchor,
     elements: members,
-    context: contextOf(members),
+    context,
+    guards: [...guards],
     fingerprint,
     choice,
   };
@@ -385,7 +489,30 @@ function snapshot(element: Candidate, id: string): Row | null {
 
 const changed = { ok: false, reason: "Field changed or already populated" };
 
-function fill(row: Row, value: string) {
+function validTextValue(
+  target: HTMLInputElement | HTMLTextAreaElement,
+  setter: (value: string) => void,
+  value: string,
+) {
+  const probe = document.createElement(target.localName) as typeof target;
+  for (const attribute of textConstraints) {
+    const current = target.getAttribute(attribute);
+    if (current !== null) probe.setAttribute(attribute, current);
+  }
+  setter.call(probe, value);
+  return (
+    probe.value === value &&
+    probe.validity.valid &&
+    (probe.minLength < 0 || value.length >= probe.minLength)
+  );
+}
+
+function fill(
+  row: Row,
+  value: string,
+  adapter: AtsAdapter | undefined,
+  sessionIsCurrent: () => boolean,
+) {
   const first = row.elements[0];
   const target = row.choice ? row.choice.get(value) : first;
   if (
@@ -408,6 +535,14 @@ function fill(row: Row, value: string) {
   const property = row.choice ? "checked" : "value";
   const setter = Object.getOwnPropertyDescriptor(prototype, property)?.set;
   if (!setter) return { ok: false, reason: "Unsupported field" };
+  if (
+    target.validity.customError ||
+    (!row.choice &&
+      !(target instanceof HTMLSelectElement) &&
+      !validTextValue(target, setter, value))
+  )
+    return { ok: false, reason: "Value failed browser validation" };
+
   const intended = row.choice ? true : value;
   const read = () =>
     row.choice && target instanceof HTMLInputElement
@@ -415,19 +550,19 @@ function fill(row: Row, value: string) {
       : target.value;
   const previous = read();
   const path = pathOf(target).join(".");
-  const isCurrent = () =>
-    visible(target) &&
-    pathOf(target).join(".") === path &&
-    sameNodes(row.context, contextOf(row.elements)) &&
-    read() === intended;
+  const isCurrent = () => {
+    if (
+      !sessionIsCurrent() ||
+      read() !== intended ||
+      !target.validity.valid ||
+      pathOf(target).join(".") !== path
+    )
+      return false;
+    const current = snapshot(first, row.field.id, adapter);
+    return current !== null && sameRow(row, current);
+  };
   setter.call(target, intended);
-  if (
-    read() !== intended ||
-    !target.validity.valid ||
-    ("minLength" in target &&
-      target.minLength >= 0 &&
-      value.length < target.minLength)
-  ) {
+  if (read() !== intended || !target.validity.valid) {
     setter.call(target, previous);
     return { ok: false, reason: "Value failed browser validation" };
   }
@@ -440,7 +575,7 @@ function fill(row: Row, value: string) {
   if (isCurrent()) {
     target.dispatchEvent(new FocusEvent("blur", { composed: true }));
   }
-  const ok = isCurrent() && target.validity.valid;
+  const ok = isCurrent();
   return { ok, reason: ok ? "Filled" : "Site changed value; inspect manually" };
 }
 
@@ -449,6 +584,7 @@ function sameRow(row: Row, current: Row) {
     row.anchor === current.anchor &&
     sameNodes(row.elements, current.elements) &&
     sameNodes(row.context, current.context) &&
+    sameNodes(row.guards, current.guards) &&
     row.fingerprint === current.fingerprint
   );
 }
@@ -457,8 +593,10 @@ function createBridge(): PageBridge {
   let scanId = "";
   let sessionId = "";
   let scannedUrl = "";
+  let adapter: AtsAdapter | undefined;
   let rows = new Map<string, Row>();
   let memberIds = new Map<Node, string>();
+  let guardedIds = new Map<Element, Set<string>>();
   let pendingChange: { first: number; latest: number } | undefined;
   let navigated = false;
   const retired = new Set<string>();
@@ -475,16 +613,32 @@ function createBridge(): PageBridge {
       records.flatMap((record) => Array.from(record.removedNodes)),
     );
     for (const record of records) {
-      if (!record.attributeName || !controlAttributes.has(record.attributeName))
-        continue;
-      const id = memberIds.get(record.target);
-      if (id) retired.add(id);
+      if (record.attributeName && controlAttributes.has(record.attributeName)) {
+        const id = memberIds.get(record.target);
+        if (id) retired.add(id);
+      }
+      // Retire options and label references edited and restored between scans.
+      // A group container's other fields can change independently.
+      let node =
+        record.target instanceof Element
+          ? record.target
+          : record.target.parentElement;
+      while (node) {
+        if (
+          !node.matches(groups) ||
+          (node === record.target && record.type === "attributes")
+        ) {
+          for (const id of guardedIds.get(node) ?? []) retired.add(id);
+        }
+        node = node.parentElement;
+      }
     }
     if (!removed.size) return;
     for (const [id, row] of rows) {
       if (
         removed.has(row.anchor) ||
         row.elements.some((node) => removed.has(node)) ||
+        row.guards.some((node) => removed.has(node)) ||
         row.context.some((node) => removed.has(node))
       )
         retired.add(id);
@@ -532,12 +686,16 @@ function createBridge(): PageBridge {
       const next = new Map<string, Row>();
       scanId = crypto.randomUUID();
       scannedUrl = location.href;
+      adapter = applicationAdapter(scannedUrl);
       for (const element of candidates(document, observe)) {
-        const row = snapshot(element, "");
+        const row = snapshot(element, "", adapter);
         if (!row) continue;
         const old = previous.get(element);
         row.field.id =
-          old && !retired.has(old.field.id) && sameRow(old, row)
+          old &&
+          !retired.has(old.field.id) &&
+          old.field.existingValuePresent === row.field.existingValuePresent &&
+          sameRow(old, row)
             ? old.field.id
             : "f-" + crypto.randomUUID();
         next.set(row.field.id, row);
@@ -548,6 +706,14 @@ function createBridge(): PageBridge {
           elements.map((element) => [element, field.id] as const),
         ),
       );
+      guardedIds = new Map();
+      for (const { field, guards } of rows.values()) {
+        for (const guard of guards) {
+          const ids = guardedIds.get(guard) ?? new Set<string>();
+          ids.add(field.id);
+          guardedIds.set(guard, ids);
+        }
+      }
       pendingChange = undefined;
       navigated = false;
       retired.clear();
@@ -584,7 +750,7 @@ function createBridge(): PageBridge {
       const row = rows.get(fieldId);
       if (!row) return { ok: false, reason: "Rescan" };
 
-      const current = snapshot(row.elements[0], fieldId);
+      const current = snapshot(row.elements[0], fieldId, adapter);
       if (
         !current ||
         retired.has(fieldId) ||
@@ -595,7 +761,13 @@ function createBridge(): PageBridge {
         !sameRow(row, current)
       )
         return changed;
-      return fill(current, value);
+      return fill(
+        current,
+        value,
+        adapter,
+        () =>
+          !navigated && location.href === scannedUrl && expectedId === scanId,
+      );
     },
   };
 }
