@@ -52,6 +52,13 @@ const normalize = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 
+const normalizeOption = (text: string) =>
+  text
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[\s_-]+/gu, " ")
+    .trim();
+
 const aliases = new Map(
   Object.entries({
     "email address": "email",
@@ -184,14 +191,14 @@ export function resolve(field: Field, facts: Fact[], scope: string): Proposal {
 
   let value = hits[0].answer;
   if (field.options.length) {
-    const normalizedValue = normalize(value);
+    const normalizedValue = normalizeOption(value);
     const options = field.options.filter(
       (option) =>
         option.value === value ||
         option.label === value ||
         (normalizedValue &&
-          (normalize(option.label) === normalizedValue ||
-            normalize(option.value) === normalizedValue)),
+          (normalizeOption(option.label) === normalizedValue ||
+            normalizeOption(option.value) === normalizedValue)),
     );
     if (options.length !== 1)
       return result("unknown", "No unique option match.");

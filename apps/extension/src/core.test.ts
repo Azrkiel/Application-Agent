@@ -184,3 +184,14 @@ it("keeps unsupported controls manual and refuses confirmed values below the fie
     },
   );
 });
+
+it("does not conflate option values that differ by meaningful punctuation", () => {
+  const question = "Programming language";
+  expect(
+    resolve(
+      field(question, { options: [{ label: "C", value: "c" }] }),
+      [{ ...fact, question, answer: "C++" }],
+      "",
+    ),
+  ).toMatchObject({ status: "unknown", value: "", evidence: [] });
+});
