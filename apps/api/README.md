@@ -105,8 +105,10 @@ before returning it.
 Successful requests can be replayed for five minutes. The bounded in-memory
 cache drops expired entries on the next request and clears on process exit.
 A client disconnect or deadline cancels the local upstream request. OpenAI
-may already have started processing it. `429` responses include a retry delay
-and `504` indicates that the upstream deadline expired. The test suite uses
+may already have started processing it. An API-key `429` response includes a
+retry delay. In ChatGPT plan mode, the panel directs the user to their usage
+settings when the plan is unavailable or at its limit. A `504` indicates that
+the upstream deadline expired. The test suite uses
 mocked transport and runs without an API key.
 
 [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create) ·
