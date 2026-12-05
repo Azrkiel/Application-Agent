@@ -1,6 +1,6 @@
 import { defineUnlistedScript } from "wxt/utils/define-unlisted-script";
 import { applicationAdapter, type AtsAdapter } from "../src/ats-adapters";
-import { manual, type Field } from "../src/core";
+import { contactFieldKey, manual, type Field } from "../src/core";
 import type { PageBridge } from "../src/page-client";
 
 type NativeControl = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
@@ -438,8 +438,22 @@ function snapshot(
       return Boolean(name) && sensitive(node, name);
     });
   const manualOnly = !named || unsupported || protectedField;
+  const contactKey =
+    !manualOnly &&
+    input &&
+    !context.some(
+      (node) =>
+        node instanceof HTMLElement &&
+        node.matches(groups) &&
+        /\b(?:references?|referees?|emergency|supervisor|recruiter)\b/i.test(
+          groupName(node),
+        ),
+    )
+      ? contactFieldKey(name, input.type, input.getAttribute("autocomplete"))
+      : undefined;
   const field: Omit<Field, "id"> = {
     label: name || "Unlabeled field",
+    ...(contactKey && { contactKey }),
     type,
     existingValuePresent: !protectedField && existing,
     sensitive: manualOnly,

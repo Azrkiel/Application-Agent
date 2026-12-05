@@ -40,6 +40,50 @@ describe("prototype profile and deterministic resolver", () => {
     });
   });
 
+  it("reuses confirmed contact facts for alternate application labels", () => {
+    const rows = [
+      ["Middle Name (Optional)", "Middle name", "Avery", undefined],
+      ["Preferred Name (Optional)", "Preferred name", "Jay", undefined],
+      ["Contact Phone Type", "Phone type", "Mobile", "mobile"],
+      [
+        "Country/Region of Residence",
+        "Country of residence",
+        "United States",
+        "US",
+      ],
+    ] as const;
+    for (const [label, question, answer, option] of rows) {
+      const descriptor = field(
+        label,
+        option
+          ? {
+              type: "select-one",
+              options: [{ label: answer, value: option }],
+            }
+          : {},
+      );
+      const confirmed = { ...fact, question, answer };
+      expect(
+        resolve(descriptor, [confirmed], "application"),
+        label,
+      ).toMatchObject({
+        status: "verified",
+        value: option ?? answer,
+        evidence: [fact.id],
+      });
+    }
+    for (const [label, question] of [
+      ["Legal First Name", "First name"],
+      ["Legal Last Name", "Last name"],
+      ["Country/Region of Residence", "Country"],
+    ]) {
+      expect(
+        resolve(field(label), [{ ...fact, question }], "application").status,
+        label,
+      ).toBe("unknown");
+    }
+  });
+
   it("preserves existing answers and reports unknown, conflicting, or out-of-scope facts", () => {
     expect(
       resolve(field("Email", { existingValuePresent: true }), [fact], "test")

@@ -758,66 +758,68 @@ function UnlockedPanel({
 
   return (
     <>
-      <header>
+      <header className="panel-header">
         <h1>Application Agent</h1>
+        <button onClick={lock}>Lock memory</button>
       </header>
       <main>
         <p id="status" role="status">
           {status}
         </p>
-        <button onClick={lock}>Lock memory</button>
         <fieldset disabled={busy} className="panel-controls">
-          <button id="scan" onClick={() => void run(() => refreshPage(page))}>
-            Scan page
-          </button>
-          <button
-            id="fill"
-            disabled={!page || !proposals.some(isApproved)}
-            onClick={() =>
-              void run(async () => {
-                if (!page) return;
-                await session.assertCurrent(memory.revision);
-                const exact = proposals.filter(
-                  (review) =>
-                    (review.proposal.status === "verified" ||
-                      review.proposal.status === "draft") &&
-                    isApproved(review),
-                );
-                if (!exact.every(reviewHasCurrentEvidence)) {
-                  throw Error(
-                    "An approved answer no longer has current evidence. Review it again.",
+          <div className="review-actions">
+            <button id="scan" onClick={() => void run(() => refreshPage(page))}>
+              Scan page
+            </button>
+            <button
+              id="fill"
+              disabled={!page || !proposals.some(isApproved)}
+              onClick={() =>
+                void run(async () => {
+                  if (!page) return;
+                  await session.assertCurrent(memory.revision);
+                  const exact = proposals.filter(
+                    (review) =>
+                      (review.proposal.status === "verified" ||
+                        review.proposal.status === "draft") &&
+                      isApproved(review),
                   );
-                }
-                const reviewed = new Map(
-                  exact.map((review) => [review.proposal.id, review]),
-                );
-                setApproved(new Map());
-                const { count, firstFailure } = await fillApproved(
-                  page,
-                  exact.map(({ proposal }) => proposal),
-                  async (proposal) => {
-                    try {
-                      await session.assertCurrent(memory.revision);
-                      const review = reviewed.get(proposal.id);
-                      return (
-                        pageRef.current === page &&
-                        !!review &&
-                        reviewHasCurrentEvidence(review)
-                      );
-                    } catch {
-                      return false;
-                    }
-                  },
-                );
-                setStatus(
-                  `Filled ${count} approved fields. ${firstFailure ? firstFailure + ". " : ""}Rescan and inspect the page before submitting yourself.`,
-                );
-              })
-            }
-          >
-            Fill approved
-          </button>
-          <p>
+                  if (!exact.every(reviewHasCurrentEvidence)) {
+                    throw Error(
+                      "An approved answer no longer has current evidence. Review it again.",
+                    );
+                  }
+                  const reviewed = new Map(
+                    exact.map((review) => [review.proposal.id, review]),
+                  );
+                  setApproved(new Map());
+                  const { count, firstFailure } = await fillApproved(
+                    page,
+                    exact.map(({ proposal }) => proposal),
+                    async (proposal) => {
+                      try {
+                        await session.assertCurrent(memory.revision);
+                        const review = reviewed.get(proposal.id);
+                        return (
+                          pageRef.current === page &&
+                          !!review &&
+                          reviewHasCurrentEvidence(review)
+                        );
+                      } catch {
+                        return false;
+                      }
+                    },
+                  );
+                  setStatus(
+                    `Filled ${count} approved fields. ${firstFailure ? firstFailure + ". " : ""}Rescan and inspect the page before submitting yourself.`,
+                  );
+                })
+              }
+            >
+              Fill approved
+            </button>
+          </div>
+          <p className="review-counts">
             {
               proposals.filter(({ proposal }) => proposal.status === "unknown")
                 .length
@@ -831,7 +833,7 @@ function UnlockedPanel({
           </p>
           <section id="fields">
             {proposals.map(({ field, proposal, experience }) => (
-              <article key={field.id}>
+              <article key={field.id} data-status={proposal.status}>
                 <strong id={`review-label-${field.id}`}>
                   {field.label}
                   {field.required ? " *" : ""}

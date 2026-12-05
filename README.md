@@ -2,6 +2,8 @@
 
 Application Agent is a local-first Chrome extension for job applications. It stores information you confirm in an encrypted vault and proposes answers you can review against their source. You decide which eligible answers to fill and submit the application yourself.
 
+**Try it with synthetic data.** The [showcase walkthrough](docs/SHOWCASE.md) takes you from an empty practice application to a reviewed fill and a grounded draft. It runs without an account or API key.
+
 ## Install the development build
 
 Use desktop Chrome or Chromium 116 or later, Node.js 24, and pnpm 11.25.0. Python and uv are needed for the optional API and repository tests.
@@ -15,7 +17,7 @@ pnpm build
 2. Choose **Load unpacked** and select `apps/extension/.output/chrome-mv3`. If you have the Chrome ZIP from CI, unzip it and select the directory containing `manifest.json`.
 3. Click **Application Agent** on Chrome's toolbar, then create and unlock an encrypted vault. Keep the passphrase and an encrypted backup somewhere you can recover them.
 4. Import a résumé and any essay you wrote. Confirm résumé excerpts one at a time and choose what question each excerpt answers. Use the interview and story bank to record details your documents omit. The experience library can link facts to roles and dates while retaining their evidence and reuse scope.
-5. Open the application page and click the extension toolbar icon to grant access. In the side panel, select **Scan page**. The panel refreshes as the authorized application changes. Review each proposed value and check the box for each exact answer you want to fill.
+5. Open the application page and click the extension toolbar icon to grant access. In the side panel, select **Scan page**. Review the proposed values and their sources, approve the exact answers you want, then choose **Fill approved**. The panel refreshes as the authorized application changes.
 6. Use **Draft a written response** to review confirmed excerpts, draft with your ChatGPT plan, or prepare a manual ChatGPT handoff. Use **Tailor and export a résumé** to build a role-fit and interview pack, select supported stories, and download the approved résumé in PDF or DOCX.
 7. For a résumé file input, **Open résumé export** takes you to the download controls. Select the downloaded file directly on the application page.
 

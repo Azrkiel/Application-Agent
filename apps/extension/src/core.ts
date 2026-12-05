@@ -1,6 +1,7 @@
 export type Field = {
   id: string;
   label: string;
+  contactKey?: ContactKey;
   type: string;
   existingValuePresent: boolean;
   sensitive: boolean;
@@ -77,6 +78,65 @@ const aliases = new Map(
 export function key(text: string) {
   const normalized = normalize(text);
   return aliases.get(normalized) ?? normalized;
+}
+
+const contactFields = [
+  {
+    autocomplete: "name",
+    key: "full name",
+    label: /^(?:full )?name$/,
+    type: "text",
+  },
+  {
+    autocomplete: "given-name",
+    key: "first name",
+    label: /^(?:first|given) name$/,
+    type: "text",
+  },
+  {
+    autocomplete: "family-name",
+    key: "last name",
+    label: /^(?:(?:last|family) name|surname)$/,
+    type: "text",
+  },
+  {
+    autocomplete: "email",
+    key: "email",
+    label: /^(?:contact )?(?:email|e mail)(?: address)?(?: personal)?$/,
+    type: "email",
+  },
+  {
+    autocomplete: "tel",
+    key: "phone",
+    label:
+      /^(?:contact |mobile )?(?:phone|telephone)(?: number)?$|^mobile number$/,
+    type: "tel",
+  },
+] as const;
+
+type ContactKey = (typeof contactFields)[number]["key"];
+
+const contactLabelAliases = new Map([
+  ["middle name optional", "middle name"],
+  ["preferred name optional", "preferred name"],
+  ["contact phone type", "phone type"],
+  ["country region of residence", "country of residence"],
+]);
+
+export function contactFieldKey(
+  label: string,
+  type: string,
+  autocomplete: string | null,
+): ContactKey | undefined {
+  const hint = autocomplete?.trim().toLowerCase();
+  if (!hint) return;
+  const applicantLabel = normalize(label).replace(/^(?:your|applicant) /, "");
+  return contactFields.find(
+    (field) =>
+      field.autocomplete === hint &&
+      (type === "text" || type === field.type) &&
+      field.label.test(applicantLabel),
+  )?.key;
 }
 
 export function manual(text: string) {
@@ -171,13 +231,16 @@ export function resolve(field: Field, facts: Fact[], scope: string): Proposal {
     return result("existing", "Existing answer preserved.");
 
   const fieldKey = key(field.label);
-  const hits = facts.filter(
-    (fact) =>
+  const contactKey = field.contactKey ?? contactLabelAliases.get(fieldKey);
+  const hits = facts.filter((fact) => {
+    const factKey = key(fact.question);
+    return (
       fact.confirmed &&
       (fact.scope === "global" || fact.scope === scope) &&
-      key(fact.question) === fieldKey &&
-      !manual(fact.question),
-  );
+      (factKey === fieldKey || factKey === contactKey) &&
+      !manual(fact.question)
+    );
+  });
   if (!hits.length) return result("unknown", "I do not know the answer.");
   if (new Set(hits.map((fact) => fact.answer)).size !== 1) {
     return {

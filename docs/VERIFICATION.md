@@ -438,3 +438,49 @@ The user authorized the exact Greenhouse, Lever, and Ashby test form URLs below.
 | Lever | `Full name` received `Jordan Example`. Manual rows covered two pronoun controls, eleven unlabeled fields including seven selects, gender, race, veteran status, disability status, and future-job contact consent. The résumé upload stayed manual. [Sample Application Posting](https://jobs.lever.co/leverdemo-8/01477f52-7e78-4aa9-bdf2-85c7d6a5cd8b/apply) |
 | Ashby | `Name` received `Jordan Example`. The panel exposed no manual rows on this form. The raw form had two file inputs, one labeled Résumé, and one unlabeled checkbox outside the fill review. The file controls and checkbox received no writes. [Christa Test Job](https://jobs.ashbyhq.com/brighthire-sandbox/271829e3-b51f-4304-8e04-c7627d807707/application) |
 | Workday | The local adapter fixture passed. The live gate remains open pending an exact authorized Workday test form. |
+
+### December 4 continuation
+
+The integration branch started at ledger commit `59d9813437e04c4e54ea6fbcf592c3cba91c60c7`. Only `BUILD_PLAN.md` and this ledger differ from the product candidate `7da59b176d1a51dbd8e3f43473e4b776897f7335`. Both published refs matched the merge parents listed above. The Windows ZIP and Noble ZIP matched SHA-256 `ae5b046a8f7a6f670906e8dbb9b71daf9db956051051c8e77f0eab2a8954c43c`. All seven entries of the Windows unpacked extension matched the ZIP byte for byte. All 150 candidate source files in the Noble test checkout matched their Git blobs after normalizing CRLF line endings.
+
+| Fresh check | Observed result |
+| --- | --- |
+| `pnpm test:e2e tests/e2e/browser-controls.spec.ts tests/e2e/frame-controls.spec.ts tests/e2e/ats-controls.spec.ts tests/e2e/lifecycle.spec.ts --workers=1 --reporter=list` | 18 passed in 47.6 seconds in the Noble acceptance container, including the synthetic Workday native write and manual handling. |
+| `uv run --locked pytest tests/test_chatgpt.py` from `apps/api` | 6 passed in 1.38 seconds with mocked upstream transport. |
+| `scripts/smoke-native-chrome.mjs` on Noble with the exact extracted ZIP | Chrome 145.0.7632.6 loaded the fixture. The harness exited with an unsettled top-level await while waiting for the side panel. The historical native Linux pass remains recorded above. |
+
+| Remaining gate | Status | Observed evidence and next condition |
+| --- | --- | --- |
+| AA-040 Windows | Blocked | Direct observation confirmed the isolated Chrome for Testing 145.0.7632.6 profile, one Greenhouse fixture tab, a blank target, and no side panel at preflight. Windows Computer Use identified the fixture window but returned `window id 395922 no longer belongs to Chrome; current owner is Chrome` on both selection attempts. The three-minute watch ended without a side-panel target or a user-reported click. A real pinned-icon click and the subsequent grant, scan, reload and second-tab checks still need observation. The earlier Windows worker Stop/Start pass remains recorded above. |
+| AA-030 live ChatGPT plan | Blocked | Loopback health returned `{"status":"ok"}`, the project fixture returned HTTP 200, and the one-attempt marker was absent. A fresh local candidate preflight scanned one field, verified the outbound preview contained exactly the authorized Atlas excerpt with zero writing samples, and observed a blank form and disabled fill. Fresh sign-in requires the user to be ready to complete plan consent. The single live attempt remains unused. The synthetic AA-030 backlog criterion is already checked. |
+| AA-044 live Workday | Blocked | The Workday adapter fixture passed again. Exact Workday test URL authorization is pending. The live supported write and unsupported widgets remain unobserved. The three previously authorized live adapter checks stand. |
+
+### Generic application and Tesla example
+
+Initial Windows Chrome for Testing probes returned HTTP 403 or an empty page. The regular desktop Brave session later opened the exact posting and its linked Personal Information step for requisition 291830. [Tesla posting](https://www.tesla.com/careers/search/job/291830)
+
+A disposable copy of the exact ZIP used a single test-only origin grant and a routed synthetic form on a hostname outside the ATS list. The generic scanner proposed the confirmed full name and preserved an existing city. Eligibility, the custom office combobox, and the file input stayed manual. An email input with `autocomplete="email"` and the label `Contact e-mail (personal)` stayed unknown despite a confirmed `Email` fact. The panel’s exact-question clarification then resolved it for the current application. Both native inputs stayed blank until separate exact approvals and explicit fills. The observer recorded one input and one change per approved field and zero click or submit events.
+
+The local generic matching update uses agreement between the native input type, accessible label, and an unqualified HTML autocomplete token for full, first and last names, email, and phone. It preserves the site label in the review and keeps conflict and scope checks on candidate facts. The new browser regression first failed because the unrecognized label produced an unknown answer. It passed after the change and covered missing or contradictory metadata, reference and protected contexts, conflicting evidence, and metadata changes after scanning.
+
+`pnpm typecheck` and `pnpm lint` passed on Windows. `pnpm test --maxWorkers=2` passed five prototype and 395 Vitest tests on Windows. `pnpm test:e2e --workers=1 --reporter=list` passed all 24 browser tests in the separate Noble build copy.
+
+The successor ZIP `dist/application-agent-chrome-generic.zip` has SHA-256 `50ed33387e25a067d421aa108954b88fc27f0368b7464cd96a31f81797f86e89`. A Windows Chrome for Testing smoke used a disposable copy with a single synthetic origin grant. The normal side panel proposed the saved email under the unfamiliar site label. The name-only fill left email blank. Separate exact approval and **Fill approved** wrote the email. The existing city stayed intact and the test recorded only the approved input and change events. The original integration ZIP remains available for the live acceptance gates.
+
+### Tesla live Personal Information step
+
+**Pass for the authorized Step 1 check.** In an isolated Windows Brave profile, a test copy of the generic ZIP with a single Tesla origin grant scanned eight live fields. Legal First Name and Legal Last Name matched explicitly confirmed legal-name facts. Phone Number and Email resolved. Middle Name (Optional), Preferred Name (Optional), Contact Phone Type, and Country/Region of Residence stayed unknown with the corresponding confirmed facts. None of these four controls supplied an autocomplete token. [Tesla application](https://www.tesla.com/careers/search/job/apply/291830)
+
+The resolver now matches those four label variants to the corresponding confirmed facts while preserving exact per-question scope and handling conflicts. The added regression failed on the middle-name label before the change. It now passes for both optional names and both native selects. Ordinary first and last names remain distinct from legal-name facts. A general country answer remains distinct from country of residence.
+
+The updated local ZIP `dist/application-agent-chrome-contact-forms.zip` has SHA-256 `3acfe3547e5c6e0ebcd15d5275a818a8410e20b0306a0238d3b2a7281de61428`. Its live review proposed eight verified answers in the disposable Brave profile. The user authorized one synthetic Preferred Name write. The harness disabled browser networking and blocked HTTP requests before the exact approval and **Fill approved**. The field stayed blank through approval. The fill wrote only `Jay` to Preferred Name and generated one input event and one change event. Both events targeted that field. The guard blocked one HTTP request. All other fields stayed blank, with zero form clicks or submissions. The phone country-code button, profile link action, résumé picker, and Next stayed manual. The check ended on Step 1 of 4. Later steps remain unverified.
+
+The final build passed lint, typecheck, five prototype tests, 396 Vitest tests, and all 24 browser tests. The six mocked ChatGPT provider regressions also passed. ZIP integrity passed and its manifest matched the original candidate.
+
+### Handshake showcase build
+
+The local showcase ZIP `dist/application-agent-chrome-showcase.zip` has SHA-256 `ce25ceb8e0f9e1d6a0fd9a97e33687a89daece6661702117a1240c28ccf0cb5f`. It retains the contact matching changes and updates the scan controls, action hierarchy, focus indicators, and evidence cards. Lint, typecheck, and all 24 browser tests passed on this revision.
+
+The demo ran the [reviewer walkthrough](SHOWCASE.md) on a disposable, synthetic fixture. It confirmed a blank form through review and exact approval, one name fill, a local CAD draft with one confirmed excerpt, and a separate approved written answer fill. It also checked for horizontal overflow at a 320-pixel side panel width. No application submission occurred. The capture used a synthetic fixture-only grant.
+
+The user deferred the exact Windows Chrome toolbar check and reported that no authorized Workday test URL was available. Both gates remain blocked. For live ChatGPT plan acceptance, the user reported accepting plan usage. The companion reported disconnected and the one-attempt marker stayed absent. No live draft packet was sent during that sign-in attempt.

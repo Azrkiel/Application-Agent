@@ -2,6 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { resolve as resolveField } from "../../apps/extension/src/core";
 import type {} from "../../apps/extension/src/page-client";
 
 const builtBridge = resolve("apps/extension/.output/chrome-mv3/page.js");
@@ -26,6 +27,103 @@ function fill(page: Page, scanId: string, fieldId: string, value: string) {
     { scanId, fieldId, value },
   );
 }
+
+test("matches a generic contact field only when its label and autocomplete agree", async ({
+  page,
+}) => {
+  const scan = await openFixture(
+    page,
+    `<form>
+      <label>Contact e-mail (personal)<input id="email" type="email" autocomplete="email"></label>
+      <label>Applicant mobile number<input id="phone" type="tel" autocomplete="tel"></label>
+      <label>Your surname<input id="surname" autocomplete="family-name"></label>
+      <label>Reference email<input id="reference" type="email" autocomplete="email"></label>
+      <fieldset><legend>Professional references</legend>
+        <label>Applicant contact email<input id="reference-contact" type="email" autocomplete="email"></label>
+      </fieldset>
+      <label>Email for notifications<input id="notifications" type="email" autocomplete="email"></label>
+      <label>Contact e-mail<input id="mismatch" autocomplete="tel"></label>
+      <label>Contact email<input id="work" type="email" autocomplete="work email"></label>
+      <label>Contact email address<input id="missing" type="email"></label>
+      <label>Work authorization email<input id="protected" type="email" autocomplete="email"></label>
+      <input id="unlabeled" type="email" autocomplete="email">
+    </form>`,
+  );
+  const facts = [
+    {
+      id: "email",
+      question: "Email",
+      answer: "applicant@example.test",
+      scope: "global",
+      confirmed: true as const,
+    },
+    {
+      id: "phone",
+      question: "Phone",
+      answer: "202-555-0100",
+      scope: "global",
+      confirmed: true as const,
+    },
+    {
+      id: "surname",
+      question: "Last name",
+      answer: "Example",
+      scope: "global",
+      confirmed: true as const,
+    },
+  ];
+  const proposal = (label: string, evidence = facts) => {
+    const field = scan.fields.find((field) => field.label === label);
+    if (!field) throw Error("Missing fixture field " + label);
+    return resolveField(field, evidence, "application");
+  };
+  const email = proposal("Contact e-mail (personal)");
+  expect(email).toMatchObject({
+    status: "verified",
+    value: "applicant@example.test",
+    evidence: ["email"],
+  });
+  expect(proposal("Applicant mobile number")).toMatchObject({
+    status: "verified",
+    value: "202-555-0100",
+    evidence: ["phone"],
+  });
+  expect(proposal("Your surname")).toMatchObject({
+    status: "verified",
+    value: "Example",
+    evidence: ["surname"],
+  });
+  for (const label of [
+    "Reference email",
+    "Applicant contact email",
+    "Email for notifications",
+    "Contact e-mail",
+    "Contact email",
+    "Contact email address",
+  ]) {
+    expect(proposal(label)).toMatchObject({ status: "unknown" });
+  }
+  for (const label of ["Work authorization email", "Unlabeled field"]) {
+    expect(proposal(label)).toMatchObject({ status: "manual" });
+  }
+  const conflicting = {
+    ...facts[0],
+    id: "different-email",
+    question: "Contact e-mail (personal)",
+    answer: "another@example.test",
+  };
+  expect(
+    proposal("Contact e-mail (personal)", [...facts, conflicting]),
+  ).toMatchObject({ status: "unknown", blockedByConflict: true });
+  await expect(page.locator("#email")).toBeEmpty();
+  await page.locator("#email").evaluate((input) => {
+    input.setAttribute("autocomplete", "off");
+  });
+  expect(await fill(page, scan.scanId, email.id, email.value)).toMatchObject({
+    ok: false,
+  });
+  await expect(page.locator("#email")).toBeEmpty();
+});
 
 test("fills an actual React controlled input and updates the component state", async ({
   page,
